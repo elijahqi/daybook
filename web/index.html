@@ -194,6 +194,17 @@
   .msg.ai p { margin: 4px 0; } .msg.ai ul { margin: 4px 0; padding-left: 18px; } .msg.ai h2, .msg.ai h3 { font-size: 14px; margin: 6px 0 2px; }
   .msg.err { align-self: flex-start; background: var(--warn-soft); color: var(--warn); }
   .msg.wait { align-self: flex-start; color: var(--dim); background: none; padding-left: 0; }
+  .steps { margin: 0 0 6px; font-size: 12px; color: var(--dim); }
+  .steps summary { cursor: pointer; user-select: none; }
+  .steps ol { list-style: none; margin: 4px 0 0; padding: 0 0 0 8px; border-left: 2px solid var(--line); }
+  .steps .st { margin: 4px 0; overflow-wrap: anywhere; }
+  .steps .st code { font-size: 11.5px; }
+  .steps .st.say { color: var(--text); }
+  .steps .st.think { font-style: italic; }
+  .steps .out { margin: 2px 0 0 14px; max-height: 6.5em; overflow: hidden; white-space: pre-wrap; font-family: ui-monospace, Menlo, monospace; font-size: 11px; opacity: .8; }
+  .steps .bad { color: var(--bad, #d33); }
+  .spin { display: inline-block; width: 9px; height: 9px; border: 1.5px solid var(--dim); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   #chat-hints { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
   #chat-hints button { border: 1px solid var(--line); background: none; color: var(--dim); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer; }
   #chat-hints button:hover { color: var(--text); border-color: var(--dim); }
@@ -446,7 +457,7 @@ const EN = {
     'Tell me what you want: write or fix a report, add a to-do, change a setting, update a project roadmap. I act through the daybook and cadence commands.',
   '补一下前三天的日报': 'Write the reports for the last three days', '昨天我做了什么？': 'What did I do yesterday?',
   '加个 to do：': 'Add a to-do: ', '把这篇日报改得更简短': 'Make this report shorter',
-  '正在处理…（生成日报时可能要一两分钟）': 'Working… (writing a report can take a minute or two)', '（没有回复内容）': '(no reply)',
+  '正在处理…（生成日报时可能要一两分钟）': 'Working… (writing a report can take a minute or two)', '（没有回复内容）': '(no reply)', '过程（{0} 步）': 'Steps ({0})', '思考了': 'Thought', '执行命令': 'Ran', '读取文件': 'Read', '查找文件': 'Found files', '搜索内容': 'Searched',
   '无法连接 Daybook：': 'Cannot reach Daybook: ',
   '还没有项目。生成第一篇日报后会出现在这里。': 'No projects yet. They appear after the first report.',
   '{0} 天': '{0} days', '{0} 次对话': '{0} prompts', '活跃 {0} 天 · {1} → {2}': 'active {0} days · {1} → {2}',
@@ -1599,7 +1610,7 @@ $('#nav-status').onclick = openStatus;
 $('#nav-config').onclick = openConfig;
 
 // ---- chat ----
-const chatState = { busy: false, poll: null };
+const chatState = { busy: false, poll: null, open: new Set() };
 const HINTS = ['补一下前三天的日报', '昨天我做了什么？', '加个 to do：', '把这篇日报改得更简短', '反馈问题或建议：'];
 function chatAdd(kind, html) {
   const el = document.createElement('div');
@@ -1613,8 +1624,31 @@ const chatWelcome = () => chatAdd('ai', esc(L('可以直接告诉我想做什么
 // Draws the conversation the server holds. Called on load, after sending,
 // and while a turn runs; the turn itself runs on the server, so a reload
 // or a closed tab loses nothing.
+// The steps the assistant took: tool calls with what they returned, and
+// what it said along the way. Claude does not hand out its thinking text,
+// so a thinking step shows only that it thought.
+const TOOL_NAMES = { Bash: '执行命令', Read: '读取文件', Glob: '查找文件', Grep: '搜索内容' };
+function stepsHTML(steps, key, live) {
+  if (!steps || !steps.length) return '';
+  const rows = steps.map(x => {
+    if (x.kind === 'thinking') return `<li class="st think">${L('思考了')}${x.detail ? `<div class="out">${esc(x.detail)}</div>` : ''}</li>`;
+    if (x.kind === 'text') return `<li class="st say">${esc(x.detail)}</li>`;
+    const mark = x.error ? '<b class="bad">✕</b>' : x.result !== undefined && x.result !== null && (x.result || !live) ? '✓' : (live ? '<span class="spin"></span>' : '✓');
+    return `<li class="st tool">${mark} <b>${esc(L(TOOL_NAMES[x.tool] || x.tool))}</b> <code>${esc(x.detail || '')}</code>` +
+      (x.result ? `<div class="out">${esc(x.result)}</div>` : '') + '</li>';
+  }).join('');
+  const n = steps.filter(x => x.kind !== 'text').length;
+  const open = live || chatState.open.has(key) ? ' open' : '';
+  return `<details class="steps" data-k="${key}"${open}><summary>${L('过程（{0} 步）', n)}</summary><ol>${rows}</ol></details>`;
+}
 function chatRender(st) {
   const log = $('#chat-log');
+  // Follow the conversation when it grows or when the reader is at the
+  // end already; otherwise leave them where they were reading.
+  const count = st.messages.length + (st.proposals || []).length + (st.steps || []).length + (st.busy ? 1 : 0);
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40 || count !== chatState.count;
+  chatState.count = count;
+  const keep = log.scrollTop;
   log.innerHTML = '';
   chatWelcome();
   // Messages and proposals, in the order they happened.
@@ -1623,15 +1657,17 @@ function chatRender(st) {
   for (const { m, p } of items) {
     if (p) { chatAdd('proposal', proposalCard(p)); continue; }
     if (m.kind === 'ran') { chatAdd('me', `<span class="help">${L('已运行')}</span> <code>${esc(m.text)}</code>`); continue; }
-    if (m.kind === 'stopped') chatAdd('err', esc(L('已停止。停止前已经做完的修改会保留。')));
+    const steps = stepsHTML(m.steps, m.t, false);
+    if (m.kind === 'stopped') chatAdd('err', steps + esc(L('已停止。停止前已经做完的修改会保留。')));
     else if (m.kind === 'me') chatAdd('me', filesHTML(m.files) + esc(m.text));
-    else chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) + (m.model ? `<span class="used">${esc(m.model)}</span>` : '') : esc(m.text));
+    else chatAdd(m.kind, steps + (m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) + (m.model ? `<span class="used">${esc(m.model)}</span>` : '') : esc(m.text)));
   }
   if (st.busy) {
     const mins = Math.floor((Date.now() - new Date(st.since)) / 60000);
     chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）') + (mins >= 1 ? ' · ' + L('已 {0} 分钟', mins) : '') +
-      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>`);
+      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>` + stepsHTML(st.steps, 'live', true));
   }
+  log.scrollTop = atEnd ? log.scrollHeight : keep;
   $('#chat-hints').innerHTML = st.messages.length || st.busy ? '' : HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
   chatBusy(!!st.busy);
   chatOptions(st.options);
@@ -1747,6 +1783,11 @@ $('#chat').addEventListener('drop', e => {
 });
 // Grows with what is typed, up to its max height.
 $('#chat-input').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; });
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('steps') || d.dataset.k === 'live') return;
+  if (d.open) chatState.open.add(d.dataset.k); else chatState.open.delete(d.dataset.k);
+}, true);
 async function chatSync() {
   let st;
   try { st = await api('GET', '/api/chat'); } catch (_) { return; }
@@ -1787,10 +1828,12 @@ async function chatSend(text) {
 }
 const setChatOpen = open => {
   $('#chat').hidden = !open; $('#chat-open').hidden = open;
+  if (open) $('#chat-log').scrollTop = $('#chat-log').scrollHeight;
   try { localStorage.setItem('daybook-chat-open', open ? '1' : ''); } catch (_) {}
 };
 // On load: reopen the panel if it was open or a turn is still running.
-chatSync().then(st => { if (st && (st.busy || localStorage.getItem('daybook-chat-open'))) setChatOpen(true); });
+// Started after the first loadDays, so the chat is drawn in the right language.
+const chatBoot = () => chatSync().then(st => { if (st && (st.busy || localStorage.getItem('daybook-chat-open'))) setChatOpen(true); });
 $('#chat-open').onclick = () => { setChatOpen(true); chatSync(); $('#chat-input').focus(); };
 $('#chat-close').onclick = () => setChatOpen(false);
 $('#chat-new').onclick = chatReset;
@@ -1819,6 +1862,7 @@ $('#chat-input').addEventListener('keydown', e => {
 (async () => {
   try {
     await loadDays();
+    chatBoot();
     await route();
     api('GET', '/api/status').then(s => markProblems(s.checks)).catch(() => {});
     loadUpdate(false);

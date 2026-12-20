@@ -28,11 +28,15 @@ import (
 const defaultChatCmd = `claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
 	`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
 	`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
-	`--output-format json`
+	`--output-format stream-json --verbose`
 
 // oldChatCmds are earlier defaults; a config still holding one gets the
 // current default, since the user never chose it.
 var oldChatCmds = []string{
+	`claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
+		`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
+		`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
+		`--output-format json`,
 	`claude -p --model haiku --tools Bash Read Glob Grep --add-dir ~ ` +
 		`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
 		`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
@@ -156,6 +160,7 @@ type ChatReply struct {
 	Reply   string `json:"reply"`
 	Session string `json:"session"`
 	Model   string `json:"model,omitempty"` // the model that actually answered, when the tool says
+	Steps   []Step `json:"steps,omitempty"`
 }
 
 // chat sends one message. session continues an earlier conversation.
@@ -164,12 +169,112 @@ type ChatReply struct {
 const chatLimit = 2 * time.Hour
 
 func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
-	return chatCtx(context.Background(), cfg, message, session, viewing)
+	return chatCtx(context.Background(), cfg, message, session, viewing, nil)
+}
+
+// Step is one thing the assistant did on the way to its answer: it
+// thought, it used a tool, or it said something before carrying on.
+type Step struct {
+	Kind   string `json:"kind"` // thinking, tool, text
+	Tool   string `json:"tool,omitempty"`
+	Detail string `json:"detail,omitempty"` // the command, file or pattern; or the text
+	Result string `json:"result,omitempty"` // the start of what the tool returned
+	Error  bool   `json:"error,omitempty"`
+	ID     string `json:"-"`
+}
+
+// toolDetail is the one line that says what a tool call did.
+func toolDetail(name string, input map[string]any) string {
+	for _, k := range []string{"command", "file_path", "pattern", "path", "url", "query"} {
+		if v, ok := input[k].(string); ok && v != "" {
+			return cut(v, 300)
+		}
+	}
+	raw, _ := json.Marshal(input)
+	return cut(string(raw), 300)
+}
+
+// lineWriter hands every complete line to fn and keeps all output.
+type lineWriter struct {
+	buf, all bytes.Buffer
+	fn       func([]byte)
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.all.Write(p)
+	w.buf.Write(p)
+	for {
+		i := bytes.IndexByte(w.buf.Bytes(), '\n')
+		if i < 0 {
+			break
+		}
+		line := append([]byte{}, w.buf.Bytes()[:i]...)
+		w.buf.Next(i + 1)
+		if w.fn != nil {
+			w.fn(line)
+		}
+	}
+	return len(p), nil
+}
+
+// streamSteps turns one line of Claude's stream-json into steps.
+func streamSteps(line []byte, steps []Step) []Step {
+	var ev struct {
+		Type    string `json:"type"`
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &ev) != nil || (ev.Type != "assistant" && ev.Type != "user") {
+		return steps
+	}
+	var blocks []struct {
+		Type      string          `json:"type"`
+		Text      string          `json:"text"`
+		Thinking  string          `json:"thinking"`
+		Name      string          `json:"name"`
+		ID        string          `json:"id"`
+		Input     map[string]any  `json:"input"`
+		ToolUseID string          `json:"tool_use_id"`
+		Content   json.RawMessage `json:"content"`
+		IsError   bool            `json:"is_error"`
+	}
+	if json.Unmarshal(ev.Message.Content, &blocks) != nil {
+		return steps
+	}
+	for _, b := range blocks {
+		switch {
+		case ev.Type == "assistant" && b.Type == "thinking":
+			steps = append(steps, Step{Kind: "thinking", Detail: cut(strings.TrimSpace(b.Thinking), 2000)})
+		case ev.Type == "assistant" && b.Type == "tool_use":
+			steps = append(steps, Step{Kind: "tool", Tool: b.Name, Detail: toolDetail(b.Name, b.Input), ID: b.ID})
+		case ev.Type == "assistant" && b.Type == "text" && strings.TrimSpace(b.Text) != "":
+			steps = append(steps, Step{Kind: "text", Detail: cut(strings.TrimSpace(b.Text), 2000)})
+		case ev.Type == "user" && b.Type == "tool_result":
+			var text string
+			if json.Unmarshal(b.Content, &text) != nil {
+				var parts []struct {
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(b.Content, &parts)
+				for _, p := range parts {
+					text += p.Text
+				}
+			}
+			for i := len(steps) - 1; i >= 0; i-- {
+				if steps[i].ID == b.ToolUseID {
+					steps[i].Result, steps[i].Error = cut(strings.TrimSpace(text), 600), b.IsError
+					break
+				}
+			}
+		}
+	}
+	return steps
 }
 
 // chatCtx runs one turn; cancelling ctx stops the assistant and everything
 // it started.
-func chatCtx(parent context.Context, cfg Config, message, session, viewing string) (ChatReply, error) {
+func chatCtx(parent context.Context, cfg Config, message, session, viewing string, progress func([]Step)) (ChatReply, error) {
 	cmdline := strings.TrimSpace(cfg.ChatCmd)
 	if cmdline == "" || cmdline == "none" {
 		return ChatReply{}, fail("daybook config set chat_cmd '"+defaultChatCmd+"'", "the chat box is turned off.")
@@ -204,9 +309,31 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 		// Lets `daybook` refuse changes an agent acting on report text must not make.
 		"DAYBOOK_CHAT=1")
 	cmd.Stdin = strings.NewReader(input)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	var errb bytes.Buffer
+	var steps []Step
+	var final []byte // the stream's closing result line
+	lw := &lineWriter{fn: func(line []byte) {
+		if bytes.Contains(line, []byte(`"type":"result"`)) {
+			final = line
+		}
+		before := len(steps)
+		steps = streamSteps(line, steps)
+		if progress != nil && (len(steps) != before || bytes.Contains(line, []byte(`"tool_result"`))) {
+			progress(append([]Step{}, steps...))
+		}
+	}}
+	cmd.Stdout, cmd.Stderr = lw, &errb
 	runErr := cmd.Run()
+	out := &lw.all
+	if final != nil {
+		// stream-json: the answer is the result line; the rest were steps.
+		out = bytes.NewBuffer(final)
+	} else if lw.buf.Len() > 0 {
+		lw.fn(lw.buf.Bytes())
+		if final != nil {
+			out = bytes.NewBuffer(final)
+		}
+	}
 	if errors.Is(parent.Err(), context.Canceled) {
 		return ChatReply{}, errStopped
 	}
@@ -232,7 +359,7 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 				used = m
 			}
 		}
-		return ChatReply{Reply: strings.TrimSpace(doc.Result), Session: doc.Session, Model: used}, nil
+		return ChatReply{Reply: strings.TrimSpace(doc.Result), Session: doc.Session, Model: used, Steps: steps}, nil
 	}
 	if runErr != nil {
 		detail := strings.TrimSpace(errb.String())
@@ -260,6 +387,7 @@ type ChatMessage struct {
 	Time  time.Time    `json:"t"`
 	Model string       `json:"model,omitempty"`
 	Files []Attachment `json:"files,omitempty"`
+	Steps []Step       `json:"steps,omitempty"` // what the assistant did before this answer
 }
 
 // ChatState is the current conversation, kept in chat.json.
@@ -269,6 +397,7 @@ type ChatState struct {
 	Busy     bool          `json:"busy"`
 	Since    time.Time     `json:"since,omitempty"`   // when the running turn started
 	Started  time.Time     `json:"started,omitempty"` // when this conversation began
+	Steps    []Step        `json:"steps,omitempty"`   // the running turn's steps so far
 }
 
 var (
@@ -291,26 +420,38 @@ func startTurnLocked(prompt string, shown ChatMessage, date string) {
 	saveChat()
 
 	go func() {
-		reply, err := chatCtx(ctx, loadConfig(), prompt, session, date)
+		progress := func(steps []Step) {
+			chatMu.Lock()
+			chatNow.Steps = steps
+			saveChat()
+			chatMu.Unlock()
+		}
+		reply, err := chatCtx(ctx, loadConfig(), prompt, session, date, progress)
 		// The AI tool may have dropped the old conversation; start a new one
 		// rather than failing every message from now on.
 		if err != nil && session != "" && !errors.Is(err, errStopped) && strings.Contains(err.Error(), "resume") {
-			reply, err = chatCtx(ctx, loadConfig(), prompt, "", date)
+			reply, err = chatCtx(ctx, loadConfig(), prompt, "", date, progress)
 		}
 		chatMu.Lock()
 		defer chatMu.Unlock()
 		stop()
 		chatStop = nil
-		chatNow.Busy, chatNow.Since = false, time.Time{}
+		done := chatNow.Steps
+		chatNow.Busy, chatNow.Since, chatNow.Steps = false, time.Time{}, nil
 		if errors.Is(err, errStopped) {
-			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "stopped", Time: time.Now()})
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "stopped", Time: time.Now(), Steps: done})
 		} else if err != nil {
-			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now()})
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now(), Steps: done})
 		} else {
 			if reply.Session != "" {
 				chatNow.Session = reply.Session
 			}
-			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now(), Model: reply.Model})
+			// The last text step is the answer itself; do not show it twice.
+			steps := reply.Steps
+			if n := len(steps); n > 0 && steps[n-1].Kind == "text" {
+				steps = steps[:n-1]
+			}
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now(), Model: reply.Model, Steps: steps})
 		}
 		saveChat()
 	}()
@@ -345,7 +486,7 @@ func chatRoutes(mux *http.ServeMux) {
 		loadChat()
 		st := chatNow
 		chatMu.Unlock()
-		sendJSON(w, 200, map[string]any{"session": st.Session, "messages": st.Messages, "busy": st.Busy, "since": st.Since,
+		sendJSON(w, 200, map[string]any{"session": st.Session, "messages": st.Messages, "busy": st.Busy, "since": st.Since, "steps": st.Steps,
 			"options": chatOptions(loadConfig()), "proposals": proposalsSince(st.Started)})
 	})
 

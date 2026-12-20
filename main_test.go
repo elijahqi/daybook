@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -971,5 +972,40 @@ func TestLANAccess(t *testing.T) {
 	}
 	if strings.Contains(get("192.168.1.5:7788", "192.168.1.9:1", "/api/lan", cookie).Body.String(), "secret-code") {
 		t.Fatal("the code is never shown to another device")
+	}
+}
+
+func TestStreamSteps(t *testing.T) {
+	lines := []string{
+		`{"type":"system","subtype":"init"}`,
+		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"daybook --version","description":"x"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"daybook 0.1.14","is_error":false}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/x"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"denied"}],"is_error":true}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"0.1.14"}]}}`,
+	}
+	var steps []Step
+	for _, l := range lines {
+		steps = streamSteps([]byte(l), steps)
+	}
+	if len(steps) != 4 || steps[0].Kind != "thinking" || steps[1].Detail != "daybook --version" || steps[1].Result != "daybook 0.1.14" ||
+		steps[2].Result != "denied" || !steps[2].Error || steps[3].Kind != "text" {
+		t.Fatalf("%+v", steps)
+	}
+	// A whole run through a fake tool: steps arrive live, the answer is the result line.
+	cfg := defaultConfig()
+	script := filepath.Join(t.TempDir(), "fake.sh")
+	body := "#!/bin/sh\ncat >/dev/null\n"
+	for _, l := range lines {
+		body += "echo '" + l + "'\n"
+	}
+	body += `echo '{"type":"result","subtype":"success","result":"0.1.14","session_id":"s1","is_error":false}'` + "\n"
+	os.WriteFile(script, []byte(body), 0o755)
+	cfg.ChatCmd = script
+	var seen int
+	r, err := chatCtx(context.Background(), cfg, "hi", "", "", func(s []Step) { seen++ })
+	if err != nil || r.Reply != "0.1.14" || r.Session != "s1" || len(r.Steps) != 4 || seen < 4 {
+		t.Fatalf("%v %+v seen=%d", err, r, seen)
 	}
 }
