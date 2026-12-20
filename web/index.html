@@ -438,9 +438,34 @@ $('#goto').addEventListener('change', e => { if (e.target.value) openDay(e.targe
 
 function clearNav() { $('#nav-status').classList.remove('on'); $('#nav-config').classList.remove('on'); }
 
+// ---- addresses ----
+// Every page has its own path, so a reload, a bookmark or the back button
+// lands where it was: /day/2026-12-19, /project/<name>, /review/<period>,
+// /status, /settings. "/" is today.
+let routing = false;
+function go(path) {
+  if (routing || location.pathname === path) return;
+  history.pushState(null, '', path);
+}
+async function route() {
+  routing = true;
+  try {
+    const p = location.pathname, h = decodeURIComponent(location.hash);
+    let m;
+    if ((m = p.match(/^\/day\/(\d{4}-\d{2}-\d{2})$/))) { await $('#tab-days').onclick(); await openDay(m[1]); }
+    else if ((m = p.match(/^\/project\/(.+)$/) || h.match(/^#project=(.+)$/))) { await $('#tab-projects').onclick(); await openProject(decodeURIComponent(m[1])); }
+    else if ((m = p.match(/^\/review\/(.+)$/) || h.match(/^#summary=(.+)$/))) { await $('#tab-summaries').onclick(); await openSummary(decodeURIComponent(m[1])); }
+    else if (p === '/status' || h === '#status') await openStatus();
+    else if (p === '/settings' || h === '#settings') await openConfig();
+    else { await $('#tab-days').onclick(); await openDay(state.today); }
+  } finally { routing = false; }
+}
+window.addEventListener('popstate', () => { if (leaving()) route(); });
+
 async function openDay(date) {
   if (!leaving()) return;
   Object.assign(state, { date, page: null, tab: 'report' });
+  go(date === state.today && location.pathname === '/' ? '/' : '/day/' + date);
   clearNav(); renderSide();
   state.day = await api('GET', '/api/day/' + date);
   renderDay();
@@ -520,6 +545,7 @@ async function build(force) {
 async function openSummary(name) {
   if (!leaving()) return;
   state.page = 'summary'; state.summaryEdit = false;
+  go('/review/' + encodeURIComponent(name));
   clearNav();
   try { state.summary = await api('GET', '/api/summary/' + encodeURIComponent(name)); }
   catch (e) { toast(L('失败：') + e.message); return; }
@@ -560,6 +586,7 @@ async function buildSummary(force) {
 async function openProject(name) {
   if (!leaving()) return;
   state.page = 'project'; state.roadmapEdit = null;
+  go('/project/' + encodeURIComponent(name));
   clearNav();
   try { state.project = await api('GET', '/api/project/' + encodeURIComponent(name)); }
   catch (e) { toast(L('失败：') + e.message); return; }
@@ -585,7 +612,7 @@ function renderProject() {
   const timeline = p.timeline.map(d => {
     const counts = [d.prompts ? L('{0} 次对话', d.prompts) : '', d.commits ? L('{0} 次提交', d.commits) : ''].filter(Boolean).join(' · ');
     return `<div class="tl-day">
-      <div class="tl-head"><a href="#" data-goto="${d.date}">${d.date}</a><span class="wd">${weekday(d.date)}</span>
+      <div class="tl-head"><a href="/day/${d.date}" data-goto="${d.date}">${d.date}</a><span class="wd">${weekday(d.date)}</span>
         <span class="tl-bar"><i style="width:${Math.round(100 * (d.prompts + d.commits) / max)}%"></i></span><span class="wd">${counts}</span></div>
       ${d.lines.length ? `<div class="md">${markdown(d.lines.join('\n'))}</div>` : `<p class="help">${L('这一天的日报里没有提到这个项目。')}</p>`}
     </div>`;
@@ -598,8 +625,8 @@ function renderProject() {
 }
 
 $('#view').addEventListener('click', async e => {
-  const go = e.target.closest('[data-goto]');
-  if (go) { e.preventDefault(); state.side = 'days'; return openDay(go.dataset.goto); }
+  const link = e.target.closest('[data-goto]');
+  if (link) { e.preventDefault(); state.side = 'days'; return openDay(link.dataset.goto); }
   const t = e.target.closest('[data-act],[data-tab]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; return renderDay(); }
@@ -694,7 +721,7 @@ window.addEventListener('beforeunload', e => { if (state.editing) e.preventDefau
 // ---- status and settings ----
 async function openStatus() {
   if (!leaving()) return;
-  state.page = 'status'; renderSide();
+  state.page = 'status'; renderSide(); go('/status');
   $('#nav-status').classList.add('on'); $('#nav-config').classList.remove('on');
   $('#view').innerHTML = `<div class="empty"><p>${L('正在检查…')}</p></div>`;
   const s = await api('GET', '/api/status');
@@ -714,7 +741,7 @@ function markProblems(checks) {
 }
 async function openConfig() {
   if (!leaving()) return;
-  state.page = 'config'; renderSide();
+  state.page = 'config'; renderSide(); go('/settings');
   $('#nav-config').classList.add('on'); $('#nav-status').classList.remove('on');
   const [c, ins, th] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/theme')]);
   const u = state.update || { available: false };
@@ -835,14 +862,7 @@ $('#chat-input').addEventListener('keydown', e => {
 (async () => {
   try {
     await loadDays();
-    // #project=<name> opens straight on a project; anything else on a day.
-    const m = decodeURIComponent(location.hash).match(/^#project=(.+)$/);
-    const sm = decodeURIComponent(location.hash).match(/^#summary=(.+)$/);
-    if (m) { await $('#tab-projects').onclick(); await openProject(m[1]); }
-    else if (sm) { await $('#tab-summaries').onclick(); await openSummary(sm[1]); }
-    else if (location.hash === '#status') await openStatus();
-    else if (location.hash === '#settings') await openConfig();
-    else await openDay(state.date);
+    await route();
     api('GET', '/api/status').then(s => markProblems(s.checks)).catch(() => {});
     loadUpdate(false);
   } catch (e) { $('#view').innerHTML = `<div class="empty"><p>${L('无法连接 Daybook：')}${esc(e.message)}</p></div>`; }

@@ -81,14 +81,19 @@ func newServer(port int) http.Handler {
 	var building sync.Mutex
 
 	themeRoutes(mux)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		// Nothing on the page, a theme included, may reach the internet: a
 		// stylesheet could otherwise send what is on the page elsewhere.
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
 		_, _ = w.Write(indexHTML)
-	})
+	}
+	// Every page address serves the same page, which then opens what the
+	// address names; see route() in index.html.
+	for _, p := range []string{"GET /{$}", "GET /day/{date}", "GET /project/{name...}", "GET /review/{period}", "GET /status", "GET /settings"} {
+		mux.HandleFunc(p, page)
+	}
 
 	mux.HandleFunc("GET /api/days", func(w http.ResponseWriter, r *http.Request) {
 		type day struct {
