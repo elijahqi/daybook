@@ -280,6 +280,29 @@ func newServer(port int) http.Handler {
 		sendJSON(w, 200, d)
 	})
 
+	mux.HandleFunc("POST /api/project/{name}/rename", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			To string `json:"to"`
+		}
+		err := readBody(r, &body)
+		if err == nil {
+			err = renameProject(loadConfig(), r.PathValue("name"), body.To)
+		}
+		if err != nil {
+			sendErr(w, err)
+			return
+		}
+		sendJSON(w, 200, map[string]any{"ok": true, "to": strings.TrimSpace(body.To)})
+	})
+
+	mux.HandleFunc("POST /api/project/{name}/hide", func(w http.ResponseWriter, r *http.Request) {
+		if err := hideProject(loadConfig(), r.PathValue("name"), false); err != nil {
+			sendErr(w, err)
+			return
+		}
+		sendJSON(w, 200, map[string]any{"ok": true})
+	})
+
 	mux.HandleFunc("PUT /api/project/{name}/roadmap", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Roadmap string `json:"roadmap"`

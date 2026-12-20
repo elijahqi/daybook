@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,6 +33,9 @@ type ProjectDay struct {
 	Prompts int      `json:"prompts"`
 	Commits int      `json:"commits"`
 	Lines   []string `json:"lines"` // the report's bullets for this project, as written
+	// Raw is what the records hold for the day, shown when the report has
+	// nothing under this project: the user's prompts and commit subjects.
+	Raw []string `json:"raw"`
 }
 
 // ProjectDetail is everything the project page shows.
@@ -53,17 +57,31 @@ func projectStats(cfg Config) map[string]map[string]*ProjectDay {
 			out[project] = map[string]*ProjectDay{}
 		}
 		if out[project][date] == nil {
-			out[project][date] = &ProjectDay{Date: date, Lines: []string{}}
+			out[project][date] = &ProjectDay{Date: date, Lines: []string{}, Raw: []string{}}
 		}
 		return out[project][date]
 	}
 	for _, date := range listDays() {
 		for _, r := range readRecords(date, cfg.Host) {
 			for _, s := range r.Sessions {
-				touch(s.Project, date).Prompts += len(s.Prompts)
+				name, ok := cfg.sessionProject(s, r.Host)
+				if !ok {
+					continue
+				}
+				d := touch(name, date)
+				d.Prompts += len(s.Prompts)
+				for _, p := range s.Prompts {
+					d.Raw = append(d.Raw, oneLine(p.Text, 160))
+				}
 			}
 			for _, c := range r.Commits {
-				touch(c.Project, date).Commits++
+				name, ok := cfg.projectName(c.Project)
+				if !ok {
+					continue
+				}
+				d := touch(name, date)
+				d.Commits++
+				d.Raw = append(d.Raw, "commit: "+oneLine(c.Subject, 160))
 			}
 		}
 	}
@@ -96,8 +114,76 @@ func listProjects(cfg Config) []ProjectSummary {
 	return out
 }
 
-// projectLines returns what a report says under a project's heading.
-func projectLines(report, name string) []string {
+// projectName applies the user's corrections to a collected name. The second
+// result is false for a project the user stopped counting.
+func (c Config) projectName(name string) (string, bool) {
+	for i := 0; i < 5; i++ { // a short chain of renames, never a loop
+		to, ok := c.ProjectNames[name]
+		if !ok {
+			break
+		}
+		if to == "-" {
+			return name, false
+		}
+		name = to
+	}
+	return name, true
+}
+
+// sessionProject is the project a recorded session counts toward. Sessions
+// in no repository and in scratch folders are not projects; records written
+// before that was marked are checked against this machine's folders.
+func (c Config) sessionProject(s Session, host string) (string, bool) {
+	if s.Loose || inTempDir(s.Cwd) || underAny(s.Cwd, c.Exclude) {
+		return "", false
+	}
+	if s.Repo == "" && host == c.Host && fileExists(s.Cwd) && repoOf(s.Cwd).Root == "" {
+		return "", false
+	}
+	return c.projectName(s.Project)
+}
+
+// applyNames renames and drops sessions and commits as the user corrected
+// them, so a rebuilt report uses the new names and leaves hidden work out.
+func (c Config) applyNames(records []Bundle) []Bundle {
+	if len(c.ProjectNames) == 0 {
+		return records
+	}
+	for i := range records {
+		r := &records[i]
+		var ss []Session
+		for _, s := range r.Sessions {
+			if name, ok := c.projectName(s.Project); ok {
+				s.Project = name
+				ss = append(ss, s)
+			}
+		}
+		var cs []Commit
+		for _, cm := range r.Commits {
+			if name, ok := c.projectName(cm.Project); ok {
+				cm.Project = name
+				cs = append(cs, cm)
+			}
+		}
+		r.Sessions, r.Commits = ss, cs
+	}
+	return records
+}
+
+// oldNames lists name and the names renamed to it, so report headings
+// written before a rename still match.
+func (c Config) oldNames(name string) []string {
+	out := []string{name}
+	for from := range c.ProjectNames {
+		if n, ok := c.projectName(from); ok && n == name && from != name {
+			out = append(out, from)
+		}
+	}
+	return out
+}
+
+// projectLines returns what a report says under a project's headings.
+func projectLines(report string, names ...string) []string {
 	lines := []string{}
 	inside := false
 	for _, line := range strings.Split(report, "\n") {
@@ -105,7 +191,12 @@ func projectLines(report, name string) []string {
 			heading := strings.TrimSpace(strings.TrimLeft(line, "#"))
 			// "name @host" is the same project on another machine.
 			heading, _, _ = strings.Cut(heading, " @")
-			inside = strings.HasPrefix(line, "### ") && strings.EqualFold(strings.TrimSpace(heading), name)
+			inside = false
+			for _, name := range names {
+				if strings.HasPrefix(line, "### ") && strings.EqualFold(strings.TrimSpace(heading), name) {
+					inside = true
+				}
+			}
 			continue
 		}
 		if inside && strings.TrimSpace(line) != "" && strings.TrimSpace(line) != openMarker {
@@ -131,12 +222,74 @@ func projectDetail(cfg Config, name string) (ProjectDetail, bool) {
 	}
 	for date, day := range days {
 		if raw, err := os.ReadFile(reportPath(date)); err == nil {
-			day.Lines = projectLines(string(raw), name)
+			day.Lines = projectLines(string(raw), cfg.oldNames(name)...)
+		}
+		// The report is the real content; the raw list is a fallback for
+		// days it skipped this project, kept short.
+		if len(day.Lines) > 0 {
+			day.Raw = []string{}
+		} else if len(day.Raw) > 20 {
+			day.Raw = day.Raw[:20]
 		}
 		d.Timeline = append(d.Timeline, *day)
 	}
 	sort.Slice(d.Timeline, func(i, j int) bool { return d.Timeline[i].Date > d.Timeline[j].Date })
 	return d, true
+}
+
+// oneLine flattens text to one line of at most n runes.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// renameProject records old -> to. Renaming onto an existing project merges
+// the two. Reports keep their headings; the page matches both names.
+func renameProject(cfg Config, old, to string) error {
+	to = strings.TrimSpace(to)
+	if to == "" || to == "-" || strings.ContainsAny(to, "/\\\n") {
+		return fail("daybook project rename <name> <new name>", "the new name must be a plain name, without slashes.")
+	}
+	if _, ok := projectStats(cfg)[old]; !ok {
+		return noProject(old)
+	}
+	if cfg.ProjectNames == nil {
+		cfg.ProjectNames = map[string]string{}
+	}
+	delete(cfg.ProjectNames, to) // renaming back undoes an earlier rename
+	for from, n := range cfg.ProjectNames {
+		if n == old { // anything renamed to old follows it
+			cfg.ProjectNames[from] = to
+		}
+	}
+	if old != to {
+		cfg.ProjectNames[old] = to
+	}
+	return saveConfig(cfg)
+}
+
+// hideProject stops counting a project, or with undo counts it again.
+func hideProject(cfg Config, name string, undo bool) error {
+	if undo {
+		if cfg.ProjectNames[name] != "-" {
+			return fail("daybook project hide <name>", "%q is not hidden.", name)
+		}
+		delete(cfg.ProjectNames, name)
+		return saveConfig(cfg)
+	}
+	if _, ok := projectStats(cfg)[name]; !ok {
+		return noProject(name)
+	}
+	if cfg.ProjectNames == nil {
+		cfg.ProjectNames = map[string]string{}
+	}
+	for _, from := range cfg.oldNames(name) {
+		cfg.ProjectNames[from] = "-"
+	}
+	return saveConfig(cfg)
 }
 
 func noProject(name string) error {
@@ -206,4 +359,42 @@ Current roadmap:
 Work history, newest day first:
 ` + history
 	return review(cfg, prompt)
+}
+
+func projectFixCommands() []*Cmd {
+	return []*Cmd{
+		{
+			Path:    []string{"project", "rename"},
+			Summary: "Give a project another name, or merge it into an existing project.",
+			Discussion: "The new name is used everywhere from now on: the project list, timelines, time per project and reports built from now. " +
+				"Reports already written keep their headings; the project page still finds them. Renaming back to the old name undoes it.",
+			Args:     []Arg{{Name: "name", Summary: "Current name."}, {Name: "new", Summary: "New name, or the name of a project to merge into."}},
+			Examples: []string{"daybook project rename proj-main paseo"},
+			Run: func(c *Ctx) (any, string, error) {
+				if err := renameProject(loadConfig(), c.Arg(0), c.Arg(1)); err != nil {
+					return nil, "", err
+				}
+				return map[string]any{"ok": true, "from": c.Arg(0), "to": c.Arg(1)}, fmt.Sprintf("%s is now %s.", c.Arg(0), c.Arg(1)), nil
+			},
+		},
+		{
+			Path:       []string{"project", "hide"},
+			Summary:    "Stop counting a project: tests, scratch repositories, anything that is not work.",
+			Discussion: "A hidden project leaves the project list, the time figures and reports built from now; its records are kept. --undo counts it again.",
+			Args:       []Arg{{Name: "name", Summary: "Project name."}},
+			Opts:       []Opt{{Name: "undo", Summary: "Count the project again."}},
+			Examples:   []string{"daybook project hide notes-empty", "daybook project hide notes-empty --undo"},
+			Run: func(c *Ctx) (any, string, error) {
+				undo := c.Has("undo")
+				if err := hideProject(loadConfig(), c.Arg(0), undo); err != nil {
+					return nil, "", err
+				}
+				msg := c.Arg(0) + " is hidden. `daybook project hide " + c.Arg(0) + " --undo` brings it back."
+				if undo {
+					msg = c.Arg(0) + " is counted again."
+				}
+				return map[string]any{"ok": true, "project": c.Arg(0), "hidden": !undo}, msg, nil
+			},
+		},
+	}
 }

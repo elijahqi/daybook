@@ -224,6 +224,9 @@
   .md.roadmap h2 { font-size: 15px; margin: 16px 0 4px; }
   textarea.editor.short { min-height: 280px; }
   .draft-note { color: var(--warn); margin: 0 0 8px; }
+  .proj-fix { margin-left: auto; display: flex; gap: 6px; }
+  ul.raw { margin: 4px 0 6px; padding-left: 18px; color: var(--dim); font-size: 13px; }
+  ul.raw li { margin: 2px 0; overflow-wrap: anywhere; }
   .tl-day { border-top: 1px solid var(--line); padding: 14px 0 6px; }
   .tl-head { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
   .tl-head a { color: var(--text); font-weight: 600; text-decoration: none; }
@@ -356,7 +359,13 @@ const EN = {
   '还没有 roadmap。可以自己写，也可以让 AI 根据这个项目的历史起草一份。': 'No roadmap yet. Write one, or have it drafted from this project\'s history.',
   '正在根据项目历史起草，大约需要半分钟…': 'Drafting from the project history; about half a minute…',
   '这是 AI 起草的版本，检查后点保存才会生效。': 'This is a draft. Review it; it is kept only when you save.',
-  '这一天的日报里没有提到这个项目。': 'That day\'s report does not mention this project.',
+  '这一天的日报没有单独写这个项目，下面是当天的原始记录：': 'That day\'s report has no section for this project. Here is what was recorded:',
+  '改名或合并': 'Rename or merge',
+  '不再统计': 'Stop counting',
+  '新的项目名。填一个已有的项目名，就会合并到那个项目。': 'New project name. Use an existing project\'s name to merge into it.',
+  '已改名为 {0}': 'Renamed to {0}',
+  '不再统计 {0}？它会从项目列表、时间统计和以后的日报里消失，原始记录会保留。': 'Stop counting {0}? It leaves the project list, the time figures and future reports. Its records are kept.',
+  '{0} 已不再统计。想恢复，可以在对话里说一声。': '{0} is no longer counted. To bring it back, ask in the chat.',
   '这一天还没有日报': 'no report for this day yet',
   '用 Markdown 写：接下来做什么、正在做什么、已完成的里程碑。': 'Markdown: what is next, what is in progress, milestones reached.',
 };
@@ -1096,11 +1105,13 @@ function renderProject() {
     return `<div class="tl-day">
       <div class="tl-head"><a href="/day/${d.date}" data-goto="${d.date}">${d.date}</a><span class="wd">${weekday(d.date)}</span>
         <span class="tl-bar"><i style="width:${Math.round(100 * (d.prompts + d.commits) / max)}%"></i></span><span class="wd">${counts}</span></div>
-      ${d.lines.length ? `<div class="md">${markdown(d.lines.join('\n'))}</div>` : `<p class="help">${L('这一天的日报里没有提到这个项目。')}</p>`}
+      ${d.lines.length ? `<div class="md">${markdown(d.lines.join('\n'))}</div>` : `<p class="help">${L('这一天的日报没有单独写这个项目，下面是当天的原始记录：')}</p>
+        <ul class="raw">${(d.raw || []).map(t => `<li>${esc(t)}</li>`).join('')}</ul>`}
     </div>`;
   }).join('');
   v.innerHTML = `
-    <header class="day"><h1>${esc(p.name)}</h1><span class="meta">${L('活跃 {0} 天 · {1} → {2}', p.days, p.first, p.last)} · ${L('{0} 次对话', p.prompts)} · ${L('{0} 次提交', p.commits)}</span></header>
+    <header class="day"><h1>${esc(p.name)}</h1><span class="meta">${L('活跃 {0} 天 · {1} → {2}', p.days, p.first, p.last)} · ${L('{0} 次对话', p.prompts)} · ${L('{0} 次提交', p.commits)}</span>
+      <span class="proj-fix"><button class="btn" data-act="project-rename">${L('改名或合并')}</button><button class="btn" data-act="project-hide">${L('不再统计')}</button></span></header>
     <h2 class="sec">${L('Roadmap')}</h2>${roadmap}
     <h2 class="sec">${L('时间线')}</h2>${timeline}`;
   if (editing) $('#roadmap-editor').focus();
@@ -1151,6 +1162,30 @@ $('#view').addEventListener('click', async e => {
         state.summary.summary = text; state.summary.exists = true; state.summaryEdit = false; toast(L('已保存')); renderSummary();
       } catch (err) { toast(L('保存失败：') + err.message); }
       return;
+    case 'project-rename': {
+      const from = state.project.name;
+      const to = (prompt(L('新的项目名。填一个已有的项目名，就会合并到那个项目。'), from) || '').trim();
+      if (!to || to === from) return;
+      try {
+        await api('POST', `/api/project/${encodeURIComponent(from)}/rename`, { to });
+        state.projects = (await api('GET', '/api/projects')).projects;
+        state.projectNames = state.projects.map(x => x.name);
+        toast(L('已改名为 {0}', to)); renderSide(); openProject(to);
+      } catch (err) { toast(L('失败：') + err.message); }
+      return;
+    }
+    case 'project-hide': {
+      const name = state.project.name;
+      if (!confirm(L('不再统计 {0}？它会从项目列表、时间统计和以后的日报里消失，原始记录会保留。', name))) return;
+      try {
+        await api('POST', `/api/project/${encodeURIComponent(name)}/hide`);
+        state.projects = (await api('GET', '/api/projects')).projects;
+        state.projectNames = state.projects.map(x => x.name);
+        toast(L('{0} 已不再统计。想恢复，可以在对话里说一声。', name));
+        state.side = 'projects'; renderSide(); openDay(state.date);
+      } catch (err) { toast(L('失败：') + err.message); }
+      return;
+    }
     case 'roadmap-edit': state.roadmapEdit = state.project.roadmap; state.roadmapDraft = false; return renderProject();
     case 'roadmap-cancel': state.roadmapEdit = null; return renderProject();
     case 'roadmap-save':

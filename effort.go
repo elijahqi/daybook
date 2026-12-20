@@ -109,14 +109,22 @@ func dayEffort(cfg Config, date string) DayEffort {
 	seenEvent := map[string]bool{}
 	for _, r := range readRecords(date, cfg.Host) {
 		for _, s := range r.Sessions {
-			a := get(s.Project, r.Host)
+			name, ok := cfg.projectName(s.Project)
+			if !ok || inTempDir(s.Cwd) {
+				continue
+			}
+			a := get(name, r.Host)
 			for _, p := range s.Prompts {
 				a.e.Prompts++
 				a.times = append(a.times, p.Time)
 			}
 		}
 		for _, c := range r.Commits {
-			a := get(c.Project, r.Host)
+			name, ok := cfg.projectName(c.Project)
+			if !ok {
+				continue
+			}
+			a := get(name, r.Host)
 			a.e.Commits++
 			a.times = append(a.times, c.Time)
 		}

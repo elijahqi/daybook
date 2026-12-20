@@ -42,6 +42,9 @@ type Session struct {
 	// Repo is set when the session ran outside any repository but its edits
 	// landed in one: the work belongs to that repository.
 	Repo string `json:"repo,omitempty"`
+	// Loose is set when the session belongs to no repository (a home or
+	// parent folder): it still feeds the report but is not a project.
+	Loose bool `json:"loose,omitempty"`
 }
 
 type Commit struct {

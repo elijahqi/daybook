@@ -771,3 +771,49 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("every word should be required: %+v", hits)
 	}
 }
+
+func TestProjectNamesAndScratch(t *testing.T) {
+	sandbox(t)
+	cfg := loadConfig()
+	repo := t.TempDir()
+	day := "2026-12-16"
+	b := Bundle{Host: cfg.Host, Date: day, Sessions: []Session{
+		{ID: "a", Project: "proj-main", Cwd: "/somewhere/else/proj-main", Prompts: []Prompt{{Time: time.Now(), Text: "make  hello.txt\nnow"}}},
+		{ID: "b", Project: "tmp", Cwd: "/private/tmp", Prompts: []Prompt{{Time: time.Now(), Text: "hi"}}},
+		{ID: "c", Project: "xiao", Cwd: repo, Loose: true, Prompts: []Prompt{{Time: time.Now(), Text: "install it"}}},
+	}}
+	if err := writeRecord(b); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, p := range listProjects(cfg) {
+		names[p.Name] = true
+	}
+	if !names["proj-main"] || names["tmp"] || names["xiao"] {
+		t.Fatalf("scratch and loose sessions should not be projects: %v", names)
+	}
+	d, _ := projectDetail(cfg, "proj-main")
+	if len(d.Timeline) != 1 || len(d.Timeline[0].Raw) != 1 || d.Timeline[0].Raw[0] != "make hello.txt now" {
+		t.Fatalf("a day the report skips should show the raw prompts: %+v", d.Timeline)
+	}
+	if err := renameProject(cfg, "proj-main", "paseo"); err != nil {
+		t.Fatal(err)
+	}
+	cfg = loadConfig()
+	if _, ok := projectDetail(cfg, "paseo"); !ok {
+		t.Fatal("renamed project missing")
+	}
+	if got := projectLines("### proj-main\n- old heading\n", cfg.oldNames("paseo")...); len(got) != 1 {
+		t.Fatalf("old headings should still match: %v", got)
+	}
+	if err := hideProject(cfg, "paseo", false); err != nil {
+		t.Fatal(err)
+	}
+	cfg = loadConfig()
+	if len(listProjects(cfg)) != 0 || len(cfg.applyNames(readRecords(day, cfg.Host))[0].Sessions) != 2 {
+		t.Fatal("hidden project still counted")
+	}
+	if err := renameProject(cfg, "nope", "x"); err == nil {
+		t.Fatal("renaming an unknown project should fail")
+	}
+}

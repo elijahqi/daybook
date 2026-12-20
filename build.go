@@ -371,7 +371,7 @@ type BuildResult struct {
 // not edited, it is regenerated; if it was edited, only the new material is
 // summarised and appended, so nothing a person wrote is lost.
 func buildDay(cfg Config, date string, force, noModel bool) (BuildResult, error) {
-	records := readRecords(date, cfg.Host)
+	records := cfg.applyNames(readRecords(date, cfg.Host))
 	ids := itemIDs(records)
 	res := BuildResult{Date: date, Items: len(ids), Path: reportPath(date)}
 

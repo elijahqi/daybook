@@ -226,6 +226,12 @@ func readSession(path string, from, to time.Time, limit int) Session {
 	return s
 }
 
+// inTempDir reports a folder that is scratch space: test runs and one-off
+// sessions there are not work worth a report.
+func inTempDir(path string) bool {
+	return underAny(path, []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", os.TempDir()})
+}
+
 func underAny(path string, roots []string) bool {
 	for _, r := range roots {
 		r = expandPath(r)
@@ -253,15 +259,22 @@ func collectClaude(cfg Config, from, to time.Time) ([]Session, SourceStatus) {
 			continue
 		}
 		s := readSession(f, from, to, cfg.PromptChars)
-		if len(s.Prompts) == 0 || s.Cwd == homeDir() || underAny(s.Cwd, cfg.Exclude) {
+		if len(s.Prompts) == 0 || s.Cwd == homeDir() || underAny(s.Cwd, cfg.Exclude) || inTempDir(s.Cwd) {
 			continue
 		}
 		s.Project = repoOf(s.Cwd).Project
 		if repoOf(s.Cwd).Root == "" {
 			if r, ok := repoOfFiles(s); ok {
 				s.Project, s.Repo = r.Project, r.Root
+			} else {
+				s.Loose = true
 			}
 		}
+		name, keep := cfg.projectName(s.Project)
+		if !keep {
+			continue
+		}
+		s.Project = name
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Prompts[0].Time.Before(out[j].Prompts[0].Time) })

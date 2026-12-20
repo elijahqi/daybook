@@ -48,6 +48,9 @@ type Config struct {
 	CadenceBin    string   `json:"cadence_bin" help:"path of the cadence command; empty means look it up"`
 	LarkBin       string   `json:"lark_bin" help:"path of lark-cli; empty means look it up"`
 	Remotes       []Remote `json:"remotes"`
+	// ProjectNames corrects project names: old name -> new name, or "-" to
+	// stop counting a project. Changed with `daybook project rename/hide`.
+	ProjectNames map[string]string `json:"project_names,omitempty"`
 }
 
 const defaultSummarizer = `claude -p --model haiku --no-session-persistence --tools ""`

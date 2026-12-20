@@ -228,7 +228,9 @@ func commands() []*Cmd {
 		{
 			Path:       []string{"project", "list"},
 			Summary:    "List the projects that have been worked on, most recently active first.",
-			Discussion: "A project is a repository found in the collected sessions and commits.",
+			Discussion: "A project is a git repository found in the collected sessions and commits, named after the repository's main folder, so every worktree of a repository is one project. " +
+				"Sessions in a folder that is no repository (the home folder, ~/Code) still go into the report but are not a project; sessions in temporary folders are skipped. " +
+				"Wrong or unwanted names are fixed with `project rename` and `project hide`.",
 			Run:        cmdProjectList,
 		},
 		{
@@ -367,6 +369,7 @@ func commands() []*Cmd {
 	}
 	all = append(all, themeCommands()...)
 	all = append(all, issueCommand(), searchCommand(), statsCommand())
+	all = append(all, projectFixCommands()...)
 	return all
 }
 
@@ -975,6 +978,12 @@ func cmdProjectShow(c *Ctx) (any, string, error) {
 		fmt.Fprintf(&b, "\n%s  (%d prompts, %d commits)\n", day.Date, day.Prompts, day.Commits)
 		for _, l := range day.Lines {
 			b.WriteString(l + "\n")
+		}
+		if len(day.Lines) == 0 && len(day.Raw) > 0 {
+			b.WriteString("(the report has no section for it; recorded that day:)\n")
+			for _, l := range day.Raw {
+				b.WriteString("- " + l + "\n")
+			}
 		}
 	}
 	return d, b.String(), nil
