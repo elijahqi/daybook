@@ -104,7 +104,7 @@ func newServer(port int) http.Handler {
 			days = append([]day{{today, false}}, days...)
 		}
 		cfg := loadConfig()
-		sendJSON(w, 200, map[string]any{"today": today, "days": days, "host": cfg.Host, "version": Version, "uiLanguage": cfg.UILanguage, "binary": selfForUpdate()})
+		sendJSON(w, 200, map[string]any{"today": today, "days": days, "host": cfg.Host, "version": Version, "uiLanguage": cfg.UILanguage, "binary": selfForUpdate(), "project": projectURL(cfg)})
 	})
 
 	mux.HandleFunc("GET /api/day/{date}", func(w http.ResponseWriter, r *http.Request) {

@@ -71,6 +71,15 @@ func versionParts(v string) ([]int, bool) {
 
 // newerThan reports whether candidate should replace current. A development
 // build is older than the release of the same number.
+// projectURL is the project's home page, where releases and the source are.
+func projectURL(cfg Config) string {
+	repo := strings.TrimSpace(cfg.UpdateRepo)
+	if repo == "" {
+		repo = defaultUpdateRepo
+	}
+	return "https://github.com/" + repo
+}
+
 func newerThan(candidate, current string) bool {
 	a, aPre := versionParts(candidate)
 	b, bPre := versionParts(current)
