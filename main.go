@@ -53,6 +53,8 @@ type Arg struct {
 	Name     string `json:"name"`
 	Summary  string `json:"summary"`
 	Optional bool   `json:"optional,omitempty"`
+	// Rest takes every remaining word; only the last argument may.
+	Rest bool `json:"rest,omitempty"`
 }
 
 // Cmd declares one command.
@@ -168,7 +170,7 @@ func parse(cmd *Cmd, argv []string) (*Ctx, error) {
 	if len(ctx.Args) < required {
 		return nil, usageErr(hint, "%s needs <%s>.", cmd.name(), cmd.Args[len(ctx.Args)].Name)
 	}
-	if len(ctx.Args) > len(cmd.Args) {
+	if len(ctx.Args) > len(cmd.Args) && !(len(cmd.Args) > 0 && cmd.Args[len(cmd.Args)-1].Rest) {
 		return nil, usageErr(hint+" (quote text that contains spaces)", "%s got an unexpected argument %q.", cmd.name(), ctx.Args[len(cmd.Args)])
 	}
 	return ctx, nil

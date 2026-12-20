@@ -37,6 +37,30 @@
   nav.days button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   nav.days .wd { color: var(--dim); font-size: 12px; font-weight: 400; }
   nav.days .none { opacity: .45; }
+  #search { margin: 0 12px 8px; width: calc(100% - 24px); padding: 6px 10px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); }
+  #brief { position: fixed; z-index: 20; width: 280px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.12); font-size: 13px; pointer-events: none; }
+  #brief[hidden] { display: none; }
+  #brief p { margin: 6px 0; color: var(--text); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #brief .brief-p { display: flex; justify-content: space-between; padding: 2px 0; }
+  #brief .wd, .hit .wd { color: var(--dim); font-size: 12px; margin-left: 6px; }
+  .effort { margin: 14px 0 4px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; }
+  .effort summary { cursor: pointer; color: var(--dim); }
+  .effort summary b { color: var(--text); margin: 0 8px 0 4px; }
+  .effort summary .help { font-size: 12px; }
+  .effort .er { display: grid; grid-template-columns: 9em 1fr auto; gap: 10px; align-items: center; padding: 4px 0; }
+  .effort .en { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .effort .en a { color: var(--text); text-decoration: none; }
+  .effort .en a:hover { color: var(--accent); }
+  .effort .eb { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+  .effort .eb i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .effort .eb i.k-meetings { background: var(--dim); }
+  .effort .eb i.k-notes { background: var(--warn); opacity: .7; }
+  .effort .ev { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .effort p.help { margin: 8px 0 0; }
+  a.hit { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+  a.hit:hover .hit-head b { color: var(--accent); }
+  .hit-line { color: var(--dim); font-size: 14px; margin-top: 4px; }
+  mark { background: var(--accent-soft); color: var(--text); border-radius: 3px; padding: 0 2px; }
   nav.days button.grp { margin-top: 6px; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--text); }
   nav.days button.grp .car { display: inline-block; width: 14px; font-style: normal; color: var(--dim); transition: transform .15s; }
   nav.days button.grp.open .car { transform: rotate(90deg); }
@@ -193,6 +217,7 @@ darkQuery.addEventListener('change', () => applyAppearance());
 <aside>
   <div class="brand">Daybook<small id="host"></small></div>
   <div class="side-tabs"><button id="tab-days" class="on"></button><button id="tab-projects"></button><button id="tab-summaries"></button></div>
+  <input id="search" type="search" autocomplete="off">
   <label class="goto" id="goto-wrap"><span id="goto-label"></span><input type="date" id="goto"></label>
   <nav class="days" id="days"></nav>
   <button id="update-banner" hidden></button>
@@ -202,6 +227,7 @@ darkQuery.addEventListener('change', () => applyAppearance());
   </div>
 </aside>
 <main><div class="wrap" id="view"></div></main>
+<div id="brief" hidden></div>
 <button id="chat-open"></button>
 <section id="chat" hidden>
   <header><span id="chat-title"></span><span><button id="chat-new"></button><button id="chat-close">×</button></span></header>
@@ -231,6 +257,10 @@ const EN = {
   '项目主页': 'Project page', '更新记录': 'Release notes',
  '打开项目页': 'Open the project page',
  '{0} 天': '{0} days', '第 {0} 周': 'Week {0}',
+ '投入': 'Time', '约 {0}': '~{0}', '会议': 'Meetings', '手动补充': 'Your notes', '{0} 个': '{0}', '{0} 条写了时长': '{0} with a duration',
+  '按对话和提交的时间估算，会议按日历时长': 'estimated from when prompts and commits happened; meetings from the calendar',
+  '另有 {0} 条补充没写时长，没有计入。补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。': '{0} notes say no duration and are not counted. Write one in the note ("design review 1h", "research 40 min") and it is.',
+  '搜索所有日报…': 'Search all reports…', '搜索': 'Search', '{0} 天提到"{1}"': '{0} days mention "{1}"', '{0} 处': '{0} matches', '没有日报提到"{0}"。': 'No report mentions "{0}".',
   '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
   '帮我做一个新主题：': 'Make me a new theme: ', '删除主题「{0}」？': 'Delete the theme "{0}"?',
@@ -307,6 +337,7 @@ function applyStaticText() {
   $('#nav-status-text').textContent = L('来源状态'); $('#nav-config').textContent = L('设置');
   $('#chat-open').textContent = L('AI 助手'); $('#chat-title').textContent = L('AI 助手');
   $('#chat-new').textContent = L('新对话'); $('#chat-send').textContent = L('发送');
+  $('#search').placeholder = L('搜索所有日报…');
   $('#chat-input').placeholder = L('例如：把周三下午的评审会补进那天的日报');
 }
 
@@ -419,6 +450,104 @@ async function installUpdate() {
   toast(L('更新没有完成，详情见 ~/.daybook/logs/update.log'));
 }
 $('#update-banner').onclick = installUpdate;
+
+// ---- effort ----
+const fmtMin = m => m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') + 'm' : ''}`;
+const effortName = p => p.kind === 'meetings' ? L('会议') : p.kind === 'notes' ? L('手动补充') : p.project + (p.host ? ' @' + p.host : '');
+const effortDetail = p => {
+  const parts = [L('约 {0}', fmtMin(p.minutes))];
+  if (p.prompts) parts.push(L('{0} 次对话', p.prompts));
+  if (p.commits) parts.push(L('{0} 次提交', p.commits));
+  if (p.kind === 'meetings') parts.push(L('{0} 个', p.items));
+  if (p.kind === 'notes') parts.push(L('{0} 条写了时长', p.items));
+  return parts.join(' · ');
+};
+function effortBlock(e) {
+  if (!e || !e.projects.length) return '';
+  const max = Math.max(...e.projects.map(p => p.minutes), 1);
+  return `<details class="effort" ${localStorage.getItem('daybook-effort') === 'closed' ? '' : 'open'}>
+    <summary>${L('投入')} <b>${L('约 {0}', fmtMin(e.minutes))}</b><span class="help">${L('按对话和提交的时间估算，会议按日历时长')}</span></summary>
+    ${e.projects.map(p => `<div class="er">
+      <span class="en">${p.kind === 'work' && !p.host ? `<a href="/project/${encodeURIComponent(p.project)}" data-plink="${esc(p.project)}">${esc(effortName(p))}</a>` : esc(effortName(p))}</span>
+      <span class="eb"><i class="k-${p.kind}" style="width:${Math.max(2, Math.round(100 * p.minutes / max))}%"></i></span>
+      <span class="ev">${effortDetail(p)}</span></div>`).join('')}
+    ${e.untimed ? `<p class="help">${L('另有 {0} 条补充没写时长，没有计入。补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。', e.untimed)}</p>` : ''}
+  </details>`;
+}
+document.addEventListener('toggle', e => {
+  if (e.target.classList && e.target.classList.contains('effort')) localStorage.setItem('daybook-effort', e.target.open ? 'open' : 'closed');
+}, true);
+
+// ---- search ----
+let searchTimer;
+async function openSearch(q) {
+  if (!leaving()) return;
+  state.page = 'search'; state.query = q;
+  clearNav(); renderSide();
+  go('/search?q=' + encodeURIComponent(q));
+  const { hits } = await api('GET', '/api/search?q=' + encodeURIComponent(q));
+  if (state.page !== 'search' || state.query !== q) return;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const mark = s => { let h = esc(s); for (const w of words) h = h.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`); return h; };
+  $('#view').innerHTML = `<header class="day"><h1>${L('搜索')}</h1><span class="meta">${hits.length ? L('{0} 天提到"{1}"', hits.length, esc(q)) : ''}</span></header>
+    ${hits.length ? hits.map(h => `<a class="hit" href="/day/${h.date}" data-hit="${h.date}">
+      <div class="hit-head"><b>${h.date}</b> <span class="wd">${weekday(h.date)}</span><span class="wd">${L('{0} 处', h.count)}</span></div>
+      ${h.lines.map(l => `<div class="hit-line">${mark(l)}</div>`).join('')}</a>`).join('')
+      : `<div class="empty"><p>${L('没有日报提到"{0}"。', esc(q))}</p></div>`}`;
+}
+$('#search').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  searchTimer = setTimeout(() => q ? openSearch(q) : (state.page === 'search' && openDay(state.date || state.today)), 250);
+});
+$('#search').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input')); } });
+
+// Marks the words searched for in the report just opened from a result.
+function highlight(root, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  let first;
+  for (const n of nodes) {
+    const lower = n.data.toLowerCase();
+    let at = -1, len = 0;
+    for (const w of words) { const i = lower.indexOf(w); if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length; } }
+    if (at < 0) continue;
+    const m = document.createElement('mark');
+    const rest = n.splitText(at); rest.splitText(len);
+    m.textContent = rest.data; rest.replaceWith(m);
+    first = first || m;
+  }
+  if (first) first.scrollIntoView({ block: 'center' });
+}
+
+// ---- the brief card over the list of days ----
+const briefs = {};
+let briefTimer;
+$('#days').addEventListener('mouseover', e => {
+  const b = e.target.closest('button[data-date]');
+  if (!b || b.dataset.date === $('#brief').dataset.date && !$('#brief').hidden) return;
+  clearTimeout(briefTimer);
+  briefTimer = setTimeout(async () => {
+    const date = b.dataset.date;
+    try { briefs[date] = briefs[date] || await api('GET', '/api/brief/' + date); } catch (_) { return; }
+    if (!b.matches(':hover')) return;
+    const br = briefs[date], card = $('#brief');
+    if (!br.summary && !br.projects.length) { card.hidden = true; return; }
+    card.dataset.date = date;
+    card.innerHTML = `<div class="brief-head"><b>${date}</b> <span class="wd">${weekday(date)}</span></div>
+      ${br.summary ? `<p>${esc(br.summary)}</p>` : ''}
+      ${br.projects.slice(0, 6).map(p => `<div class="brief-p"><span>${esc(effortName(p))}</span><span class="wd">${fmtMin(p.minutes)}</span></div>`).join('')}`;
+    const r = b.getBoundingClientRect();
+    card.style.left = (r.right + 10) + 'px';
+    card.style.top = Math.min(r.top - 6, innerHeight - 260) + 'px';
+    card.hidden = false;
+  }, 350);
+});
+$('#days').addEventListener('mouseleave', () => { clearTimeout(briefTimer); $('#brief').hidden = true; });
+$('#days').addEventListener('scroll', () => { $('#brief').hidden = true; });
 
 // ---- the list of days ----
 // Grouped so it stays short as reports pile up: the current year by month,
@@ -563,6 +692,10 @@ async function route() {
     if ((m = p.match(/^\/day\/(\d{4}-\d{2}-\d{2})$/))) { await $('#tab-days').onclick(); await openDay(m[1]); }
     else if ((m = p.match(/^\/project\/(.+)$/) || h.match(/^#project=(.+)$/))) { await $('#tab-projects').onclick(); await openProject(decodeURIComponent(m[1])); }
     else if ((m = p.match(/^\/review\/(.+)$/) || h.match(/^#summary=(.+)$/))) { await $('#tab-summaries').onclick(); await openSummary(decodeURIComponent(m[1])); }
+    else if (p === '/search' && new URLSearchParams(location.search).get('q')) {
+      const q = new URLSearchParams(location.search).get('q');
+      $('#search').value = q; await openSearch(q);
+    }
     else if (p === '/status' || h === '#status') await openStatus();
     else if (p === '/settings' || h === '#settings') await openConfig();
     else { await $('#tab-days').onclick(); await openDay(state.today); }
@@ -633,6 +766,7 @@ function renderDay() {
       <div class="addrow"><input type="text" id="note" placeholder="${L('补充一条素材：开了什么会、做了什么不在电脑上的事…回车添加')}"></div>
       ${pendingNotes(d)}
       <div class="chips">${chips}</div>
+      ${effortBlock(d.effort)}
       <div class="tabs"><button data-tab="report" class="${state.tab === 'report' ? 'on' : ''}">${L('日报')}</button>
         <button data-tab="material" class="${state.tab === 'material' ? 'on' : ''}">${L('素材')}</button></div>`}
     ${body}`;
@@ -737,6 +871,13 @@ function renderProject() {
 }
 
 $('#view').addEventListener('click', async e => {
+  const hit = e.target.closest('[data-hit]');
+  if (hit && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault();
+    const q = state.query;
+    await $('#tab-days').onclick(); await openDay(hit.dataset.hit);
+    return highlight($('#view .md') || $('#view'), q);
+  }
   const plink = e.target.closest('[data-plink]');
   if (plink && !e.metaKey && !e.ctrlKey) { e.preventDefault(); await $('#tab-projects').onclick(); return openProject(plink.dataset.plink); }
   const link = e.target.closest('[data-goto]');

@@ -734,3 +734,40 @@ func TestIssueLink(t *testing.T) {
 		t.Fatalf("an idea should carry only the version:\n%s", idea)
 	}
 }
+
+func TestEffort(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 19, h, m, 0, 0, time.Local) }
+	// 9:00, 9:20, 9:40 are one stretch (40m) + 10m; 14:00 alone is 10m.
+	if got := activeMinutes([]time.Time{at(14, 0), at(9, 0), at(9, 20), at(9, 40)}); got != 60 {
+		t.Fatalf("active minutes %d, want 60", got)
+	}
+	cases := map[string]int{
+		"design review 1h": 60, "调研 40 分钟": 40, "和设计开会1.5小时": 90, "半小时 standup": 30,
+		"read 2 docs": 0, "call, 45min": 45, "spent 2 hours and 15 minutes": 135, "v1.2 release": 0,
+	}
+	for text, want := range cases {
+		if got := noteMinutes(text); got != want {
+			t.Errorf("noteMinutes(%q) = %d, want %d", text, got, want)
+		}
+	}
+}
+
+func TestSearch(t *testing.T) {
+	sandbox(t)
+	for date, text := range map[string]string{
+		"2026-12-10": "# 2026-12-10\n\n## Done\n\n### api\n- Rate limiting on staging\n",
+		"2026-12-12": "# 2026-12-12\n\n## Done\n\n- Rate limits in production\n- Design review\n",
+		"2026-12-14": "# 2026-12-14\n\n## Done\n\n- Nothing related\n",
+	} {
+		if err := writeFile(reportPath(date), []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits := searchReports("RATE", 10)
+	if len(hits) != 2 || hits[0].Date != "2026-12-12" || hits[1].Lines[0] != "Rate limiting on staging" {
+		t.Fatalf("hits %+v", hits)
+	}
+	if hits := searchReports("rate review", 10); len(hits) != 1 || hits[0].Date != "2026-12-12" {
+		t.Fatalf("every word should be required: %+v", hits)
+	}
+}

@@ -37,6 +37,7 @@ Every command is non-interactive and takes ` + "`--json`" + `.
   ` + "`daybook project roadmap <name>`" + ` (` + "`--draft`" + ` to have it updated from history, ` + "`--file -`" + ` to set it).
 - Month, quarter and year reviews: ` + "`daybook summary build <period>`" + ` with 2026-Q4, 2026, 2026-12 or
   last-quarter / this-year; ` + "`daybook summary show <period>`" + ` to read one.
+- Find when something happened: ` + "`daybook search <words>`" + ` (days whose report mentions all the words).
 - How reports should be written (template, grouping, what to leave out): ` + "`daybook instructions --set \"<requirements>\"`" + `;
   with no option it prints the current ones.
 - The look of the page: ` + "`daybook theme`" + ` lists themes, ` + "`daybook theme use <id>`" + ` switches, and

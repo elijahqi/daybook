@@ -82,6 +82,7 @@ func newServer(port int) http.Handler {
 
 	themeRoutes(mux)
 	issueRoutes(mux)
+	effortRoutes(mux)
 	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -125,6 +126,7 @@ func newServer(port int) http.Handler {
 		}
 		cfg := loadConfig()
 		info := dayInfo(cfg, date)
+		info["effort"] = dayEffort(cfg, date)
 		if records := readRecords(date, cfg.Host); len(itemIDs(records)) > 0 {
 			info["materialText"] = renderMaterial(date, records, cfg.Host, 0, 0)
 		}
