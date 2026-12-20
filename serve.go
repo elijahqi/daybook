@@ -436,11 +436,18 @@ func newServer(port int) http.Handler {
 		var body struct {
 			Key   string `json:"key"`
 			Value string `json:"value"`
+			Op    string `json:"op"` // set (default), add or rm, for list settings
 		}
 		err := readBody(r, &body)
 		cfg := loadConfig()
+		if body.Op == "" {
+			body.Op = "set"
+		}
+		if err == nil && body.Op != "set" && body.Op != "add" && body.Op != "rm" {
+			err = usageErr("", "op must be set, add or rm")
+		}
 		if err == nil {
-			err = configSet(&cfg, body.Key, body.Value, "set")
+			err = configSet(&cfg, body.Key, body.Value, body.Op)
 		}
 		if err == nil {
 			err = saveConfig(cfg)

@@ -81,8 +81,9 @@ func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
 	if c := cadenceBin(cfg); c != "" {
 		path += string(os.PathListSeparator) + filepath.Dir(c)
 	}
-	cmd.Env = append(os.Environ(),
-		"PATH="+path+string(os.PathListSeparator)+os.Getenv("PATH"),
+	env := modelEnv(cfg)
+	cmd.Env = append(env,
+		"PATH="+path+string(os.PathListSeparator)+envValue(env, "PATH"),
 		// Lets `daybook` refuse changes an agent acting on report text must not make.
 		"DAYBOOK_CHAT=1")
 	cmd.Stdin = strings.NewReader(input)

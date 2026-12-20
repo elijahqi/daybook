@@ -132,6 +132,7 @@
   nav.days button.k-quarter { padding-left: 20px; }
   nav.days button.k-month { padding-left: 30px; font-size: 13px; }
   select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  td.act { width: 1%; white-space: nowrap; text-align: right; }
   #update-banner { margin: 0 8px 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
   #update-banner[hidden] { display: none; }
   .md.notes { border-left: 3px solid var(--line); padding-left: 14px; margin-top: 12px; font-size: 14px; }
@@ -187,6 +188,8 @@ const EN = {
   '正在下载并安装，完成后页面会自动刷新…': 'Downloading and installing; the page reloads when it is done…',
   '更新没有完成，详情见 ~/.daybook/logs/update.log': 'The update did not finish; see ~/.daybook/logs/update.log',
   '上次检查：{0}': 'Last checked: {0}',
+  '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
+  '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '界面语言': 'Interface language', '跟随系统': 'Follow the system',
   '网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。': 'Language of this page and the menu bar. The language reports are written in is a separate setting (language) and follows the language you write in.',
   '日期': 'Days', '项目': 'Projects', '总结': 'Reviews',
@@ -620,6 +623,10 @@ $('#view').addEventListener('click', async e => {
         state.roadmapEdit = r.roadmap; state.roadmapDraft = true;
       } catch (err) { toast(L('失败：') + err.message); }
       return renderProject();
+    case 'source-off':
+    case 'source-on':
+      await api('PUT', '/api/config', { key: 'disabled_sources', value: el.dataset.src, op: act === 'source-off' ? 'add' : 'rm' });
+      return openStatus();
     case 'update-check': await loadUpdate(true); return openConfig();
     case 'update-install': return installUpdate();
     case 'save-instructions':
@@ -667,7 +674,10 @@ async function openStatus() {
     <p class="help">${L('"未启用"表示这台机器上没有这个来源，不影响其他部分。修复命令可以直接交给 AI 执行。')}</p>
     <table>${s.checks.map(c => `<tr><td class="k">${esc(c.name)}</td>
       <td><span class="state ${c.state}">${label[c.state] || c.state}</span></td>
-      <td>${esc(c.detail)}${c.fix && c.state !== 'ok' ? `<div class="fix">${esc(c.fix)}</div>` : ''}</td></tr>`).join('')}</table>`;
+      <td>${c.ignored ? L('已忽略，不再检查') : esc(c.detail)}${c.fix && c.state !== 'ok' && !c.ignored ? `<div class="fix">${esc(c.fix)}</div>` : ''}</td>
+      <td class="act">${c.source ? (c.ignored
+        ? `<button class="btn small" data-act="source-on" data-src="${esc(c.source)}">${L('恢复')}</button>`
+        : (c.state !== 'ok' ? `<button class="btn small" data-act="source-off" data-src="${esc(c.source)}" title="${esc(L('不用这个来源：不再采集，也不再提示'))}">${L('忽略')}</button>` : '')) : ''}</td></tr>`).join('')}</table>`;
 }
 function markProblems(checks) {
   $('#status-dot').className = checks.some(c => c.state === 'problem') ? 'dot' : '';
@@ -782,6 +792,8 @@ $('#chat-input').addEventListener('keydown', e => {
     const sm = decodeURIComponent(location.hash).match(/^#summary=(.+)$/);
     if (m) { await $('#tab-projects').onclick(); await openProject(m[1]); }
     else if (sm) { await $('#tab-summaries').onclick(); await openSummary(sm[1]); }
+    else if (location.hash === '#status') await openStatus();
+    else if (location.hash === '#settings') await openConfig();
     else await openDay(state.date);
     api('GET', '/api/status').then(s => markProblems(s.checks)).catch(() => {});
     loadUpdate(false);

@@ -195,12 +195,23 @@ type Check struct {
 	State  string `json:"state"` // ok, off, problem
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
+	// Source is set on checks of an optional source, which the user may
+	// switch off; Ignored says it is switched off.
+	Source  string `json:"source,omitempty"`
+	Ignored bool   `json:"ignored,omitempty"`
 }
+
+// optionalSources maps check names to the sources disabled_sources takes.
+var optionalSources = map[string]string{"claude sessions": "claude", "git": "git", "lark calendar": "lark", "cadence": "cadence"}
 
 func doctor(cfg Config, checkRemotes bool) []Check {
 	var out []Check
 	add := func(name, state, detail, fix string) {
-		out = append(out, Check{Name: name, State: state, Detail: detail, Fix: fix})
+		c := Check{Name: name, State: state, Detail: detail, Fix: fix}
+		if src, ok := optionalSources[name]; ok && cfg.Role == "hub" {
+			c.Source, c.Ignored = src, cfg.disabled(src)
+		}
+		out = append(out, c)
 	}
 	hub := cfg.Role == "hub"
 
@@ -251,7 +262,7 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 		add("summarizer", "off", "reports are plain outlines, no model is called", "daybook config set summarizer_cmd '"+defaultSummarizer+"'")
 	default:
 		prog := strings.Fields(sum)[0]
-		if _, err := exec.LookPath(prog); err != nil {
+		if !onModelPath(cfg, prog) {
 			detail := prog + " is not on PATH"
 			if found := installedOtherAIs(); len(found) > 0 {
 				detail += "; found " + strings.Join(found, ", ") + ", which can be used instead"
@@ -270,7 +281,7 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 	// would only be discovered at the end of a quarter.
 	if rc := strings.TrimSpace(cfg.ReviewCmd); rc == "" {
 		add("review model", "ok", "uses summarizer_cmd; a stronger model is recommended for reviews and roadmaps", "")
-	} else if _, err := exec.LookPath(strings.Fields(rc)[0]); err != nil {
+	} else if !onModelPath(cfg, strings.Fields(rc)[0]) {
 		add("review model", "problem", strings.Fields(rc)[0]+" is not on PATH",
 			`daybook config set review_cmd "<command>"   # or leave it empty to use summarizer_cmd`)
 	} else {

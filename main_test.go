@@ -26,6 +26,8 @@ func sandbox(t *testing.T) Config {
 	// No test may reach a real model: the daily command is replaced by each
 	// test that needs one, and reviews fall back to it.
 	cfg.SummarizerCmd, cfg.ReviewCmd, cfg.ChatCmd = "none", "", "none"
+	// Tests must not depend on the developer's shell rc files.
+	cfg.ShellEnv = "off"
 	cfg.Disabled = []string{"lark", "cadence"}
 	cfg.ClaudeDir = filepath.Join(t.TempDir(), "claude")
 	return cfg
