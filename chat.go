@@ -16,14 +16,25 @@ import (
 	"time"
 )
 
-// The page's chat box hands a message to the user's own AI command line,
-// which may run two commands and nothing else: `daybook` and, when it is
+// The page's chat box hands a message to the user's own AI command line.
+// It may look at files under the home folder (read-only, secrets excluded),
+// and change things only through two commands: `daybook` and, when it is
 // installed, `cadence`. Both describe themselves through `schema`, so the
 // agent needs no instructions beyond being told they exist.
 
-// defaultChatCmd runs Claude Code headless with only a shell, and only those
-// two commands allowed in it.
-const defaultChatCmd = `claude -p --model haiku --tools Bash --allowedTools "Bash(daybook *)" "Bash(cadence *)" --output-format json`
+// defaultChatCmd runs Claude Code headless. It can read, list and search
+// the home folder, except keys and credentials, and run only daybook,
+// cadence and ls. It cannot write files or reach the network.
+const defaultChatCmd = `claude -p --model haiku --tools Bash Read Glob Grep --add-dir ~ ` +
+	`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
+	`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
+	`--output-format json`
+
+// oldChatCmds are earlier defaults; a config still holding one gets the
+// current default, since the user never chose it.
+var oldChatCmds = []string{
+	`claude -p --model haiku --tools Bash --allowedTools "Bash(daybook *)" "Bash(cadence *)" --output-format json`,
+}
 
 var sessionRe = regexp.MustCompile(`^[0-9a-fA-F-]{8,64}$`)
 
@@ -32,7 +43,9 @@ func chatPreamble(cfg Config, viewing string) string {
 	var b strings.Builder
 	b.WriteString(internalMarker + ` You are the assistant built into the Daybook web page. Daybook is the user's work journal: it writes one report per day from their coding sessions, commits, calendar and finished tasks.
 
-You act only by running commands:
+You can look at the user's files: read, list (` + "`ls`" + `) and search anything under their home folder, read-only. Keys and credentials are blocked; do not try to get around that. Use this to answer questions about their folders and projects, or to find a path before changing a setting.
+
+You change things only by running commands:
 - ` + "`daybook`" + ` — reports, notes for a day, to-dos, settings, diagnosis. Run ` + "`daybook schema`" + ` once to learn every command before your first action.
 `)
 	if cadenceBin(cfg) != "" && !cfg.disabled("cadence") {
@@ -49,6 +62,7 @@ Rules:
 - When the user reports a problem with Daybook or wants a feature, ask what you need to describe it clearly, then run ` + "`daybook issue --kind bug|idea --title \"...\" --text \"...\"`" + ` with a description in their words (in English if you can, since the project is in English; keep their original wording too) and give them the link it prints as a Markdown link. Say that it opens GitHub, where they can read it before submitting, and that issues there are public. Never include report contents, names or other personal details in the text.
 - Where the time went, per project, over any period: ` + "`daybook stats --from <date> --to <date>`" + ` (default: this quarter). The page shows the same under Projects → Analysis.
 - Every report, roadmap and review keeps a change log with each version: ` + "`daybook history <date|project:<name>|review:<period>>`" + ` lists who changed it and when; ` + "`--show <version>`" + ` prints one, ` + "`--restore <version>`" + ` brings it back. Your own edits are logged as the assistant.
+- Daybook finds repositories through the coding sessions; to read commits from one it never saw, ` + "`daybook config add repos <path>`" + `. To leave a folder out entirely, ` + "`daybook config add exclude <path>`" + `.
 - A project is a git repository (all its worktrees count as one). A wrong name: ` + "`daybook project rename <name> <new>`" + ` (an existing name merges); tests or scratch repos: ` + "`daybook project hide <name>`" + ` (` + "`--undo`" + ` brings it back).
 - To find when something happened, or what was done about it: ` + "`daybook search <words>`" + ` lists the days whose report mentions them, then ` + "`daybook show <date>`" + `.
 - Building a report takes up to a minute per day; say so before building several days.
@@ -245,6 +259,11 @@ func chatRoutes(mux *http.ServeMux) {
 
 		go func() {
 			reply, err := chatCtx(ctx, loadConfig(), msg, session, body.Date)
+			// The AI tool may have dropped the old conversation; start a new one
+			// rather than failing every message from now on.
+			if err != nil && session != "" && !errors.Is(err, errStopped) && strings.Contains(err.Error(), "resume") {
+				reply, err = chatCtx(ctx, loadConfig(), msg, "", body.Date)
+			}
 			chatMu.Lock()
 			defer chatMu.Unlock()
 			stop()

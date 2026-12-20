@@ -147,6 +147,11 @@ func loadConfig() Config {
 	if b, err := os.ReadFile(configPath()); err == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
+	for _, old := range oldChatCmds {
+		if cfg.ChatCmd == old {
+			cfg.ChatCmd = defaultChatCmd
+		}
+	}
 	return cfg
 }
 
