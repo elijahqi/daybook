@@ -39,8 +39,6 @@
   nav.days .none { opacity: .45; }
   .side-foot { border-top: 1px solid var(--line); padding: 8px; display: grid; gap: 2px; }
   .side-foot button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 6px 10px; text-align: left; border-radius: 7px; cursor: pointer; }
-  .side-foot a { color: var(--dim); font-size: 13px; padding: 6px 10px; border-radius: 7px; text-decoration: none; }
-  .side-foot a:hover { background: var(--line); color: var(--text); }
   .side-foot button:hover, .side-foot button.on { background: var(--line); color: var(--text); }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: middle; }
 
@@ -179,7 +177,6 @@ darkQuery.addEventListener('change', () => applyAppearance());
   <div class="side-foot">
     <button id="nav-status"><span id="nav-status-text"></span><span id="status-dot"></span></button>
     <button id="nav-config"></button>
-    <a id="nav-project" target="_blank" rel="noopener"></a>
   </div>
 </aside>
 <main><div class="wrap" id="view"></div></main>
@@ -209,7 +206,7 @@ const EN = {
   '上次检查：{0}': 'Last checked: {0}',
   '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
-  '项目主页 ↗': 'Project page ↗', '项目主页': 'Project page', '更新记录': 'Release notes',
+  '项目主页': 'Project page', '更新记录': 'Release notes',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '自定义主题': 'Custom theme', '保存主题': 'Save theme', '主题已保存': 'Theme saved', '可用的变量': 'Variables a theme can set',
   '一段 CSS，加载在内置样式之后，可以改颜色、字体、间距等任何东西。也可以让 AI 来改：对它说"把 Daybook 换成暖色调"，它会用 daybook theme 命令。清空后保存即恢复默认。': 'CSS loaded after the built-in styles: colours, fonts, spacing, anything. Or ask an AI — "give Daybook warmer colours" — and it uses the daybook theme command. Save it empty to go back to the default.',
   '界面语言': 'Interface language', '跟随系统': 'Follow the system',
@@ -281,7 +278,7 @@ function applyStaticText() {
   document.documentElement.lang = LANG;
   $('#tab-days').textContent = L('日期'); $('#tab-projects').textContent = L('项目'); $('#tab-summaries').textContent = L('总结');
   $('#goto-label').textContent = L('打开任意一天');
-  $('#nav-status-text').textContent = L('来源状态'); $('#nav-config').textContent = L('设置'); $('#nav-project').textContent = L('项目主页 ↗');
+  $('#nav-status-text').textContent = L('来源状态'); $('#nav-config').textContent = L('设置');
   $('#chat-open').textContent = L('AI 助手'); $('#chat-title').textContent = L('AI 助手');
   $('#chat-new').textContent = L('新对话'); $('#chat-send').textContent = L('发送');
   $('#chat-input').placeholder = L('例如：把周三下午的评审会补进那天的日报');
@@ -364,8 +361,7 @@ async function loadDays() {
   $('#host').textContent = d.host + ' · ' + d.version;
   state.version = d.version;
   applyAppearance(d.appearance || 'auto');
-  $('#nav-project').href = d.project;
-  $('#nav-project').title = d.project;
+  state.projectURL = d.project;
   if (!state.date) state.date = (d.days.find(x => x.report) || d.days[0]).date;
   renderSide();
 }
@@ -754,8 +750,8 @@ async function openConfig() {
     <p>${L('当前版本 {0}', esc(state.version))} · ${u.error ? esc(L('无法检查更新：{0}', u.error)) : (u.available ? L('可更新到 {0}', esc(u.latest)) : L('已是最新版本'))}
       ${u.checkedAt && !u.checkedAt.startsWith('0001') ? `<span class="help"> · ${L('上次检查：{0}', new Date(u.checkedAt).toLocaleString(LANG === 'zh' ? 'zh-CN' : 'en-GB', {hour12: false}).slice(0, -3))}</span>` : ''}</p>
     <div class="bar" style="margin-top:6px"><button class="btn" data-act="update-check">${L('检查更新')}</button>
-      <a class="btn" href="${esc($('#nav-project').href)}" target="_blank" rel="noopener">${L('项目主页')}</a>
-      <a class="btn" href="${esc($('#nav-project').href)}/releases" target="_blank" rel="noopener">${L('更新记录')}</a>
+      <a class="btn" href="${esc(state.projectURL)}" target="_blank" rel="noopener">${L('项目主页')}</a>
+      <a class="btn" href="${esc(state.projectURL)}/releases" target="_blank" rel="noopener">${L('更新记录')}</a>
       ${u.available ? `<button class="btn primary" data-act="update-install">${L('更新到 {0}', esc(u.latest))}</button>` : ''}</div>
     ${u.available && u.notes ? `<div class="md notes">${markdown(u.notes)}</div>` : ''}
     <h2 class="sec">${L('界面语言')}</h2>
