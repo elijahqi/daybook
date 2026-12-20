@@ -1034,3 +1034,40 @@ func TestLocalNames(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitAuthors(t *testing.T) {
+	sandbox(t)
+	home := os.Getenv("HOME")
+	repo := filepath.Join(home, "Code", "work")
+	_ = os.MkdirAll(repo, 0o755)
+	git := func(env []string, args ...string) {
+		c := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		c.Env = append(os.Environ(), env...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git(nil, "init", "-q")
+	git(nil, "config", "--global", "user.name", "xiao")
+	git(nil, "config", "--global", "user.email", "me@home.dev")
+	commit := func(name, email, msg string) {
+		git([]string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email},
+			"commit", "-q", "--allow-empty", "-m", msg)
+	}
+	commit("xiao", "xiao@work.co", "same name, work address")
+	commit("Somebody", "me@home.dev", "own address, other name")
+	commit("Xiao C", "xiao@client.us", "listed in authors")
+	commit("Bob", "bob@work.co", "a colleague")
+	cfg := loadConfig()
+	cfg.Authors = []string{"xiao@client.us"}
+	cfg.ScanRoots = []string{}
+	day := time.Now().Truncate(24*time.Hour).AddDate(0, 0, -1)
+	got, _ := collectGit(cfg, []string{repo}, day, day.AddDate(0, 0, 3))
+	var subjects []string
+	for _, c := range got {
+		subjects = append(subjects, c.Subject)
+	}
+	if len(got) != 3 || strings.Contains(strings.Join(subjects, "|"), "colleague") {
+		t.Fatalf("want the three of mine, not Bob's: %v", subjects)
+	}
+}

@@ -50,6 +50,7 @@ type Config struct {
 	UpdateRepo    string   `json:"update_repo" help:"GitHub repository releases are read from"`
 	Repos         []string `json:"repos" help:"extra git repositories to read commits from, besides those found through Claude Code sessions"`
 	ScanRoots     []string `json:"scan_roots" help:"folders searched for git repositories, so your own commits made outside Claude Code (in an editor or a terminal) are found too; filled in on first use with the folders in your home that hold repositories; empty turns the search off"`
+	Authors       []string `json:"authors" help:"more git author names or emails that are you (a work address, an old name); git's own user.name and user.email, globally and in each repository, and this computer's account name count already"`
 	Exclude       []string `json:"exclude" help:"paths left out entirely; a session or repository under any of them is ignored"`
 	Disabled      []string `json:"disabled_sources" help:"sources to skip: claude, git, lark, cadence"`
 	ClaudeDir     string   `json:"claude_dir" help:"Claude Code config directory; empty means $CLAUDE_CONFIG_DIR or ~/.claude"`

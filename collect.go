@@ -6,8 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -360,6 +362,7 @@ func collectGit(cfg Config, dirs []string, from, to time.Time) ([]Commit, Source
 		return nil, SourceStatus{State: "skipped", Detail: "git is not installed"}
 	}
 	ensureScanRoots(&cfg)
+	me := whoAmI(cfg)
 	seen := map[string]bool{}
 	hashes := map[string]bool{}
 	var out []Commit
@@ -375,24 +378,21 @@ func collectGit(cfg Config, dirs []string, from, to time.Time) ([]Commit, Source
 			continue
 		}
 		seen[r.Common] = true
-		args := []string{"-C", r.Root, "log", "--all", "--no-merges", "-F",
+		args := []string{"-C", r.Root, "log", "--all", "--no-merges",
 			// --since compares the committer date; widen it a day and filter on the author date below.
 			"--since=" + from.AddDate(0, 0, -1).Format(time.RFC3339),
-			"--pretty=format:%H%x1f%aI%x1f%s"}
-		if email, err := runTool(10*time.Second, nil, "git", "-C", r.Root, "config", "user.email"); err == nil {
-			if e := strings.TrimSpace(string(email)); e != "" {
-				args = append(args, "--author="+e)
-			}
-		}
+			"--pretty=format:%H%x1f%aI%x1f%an%x1f%ae%x1f%s"}
 		log, err := runTool(30*time.Second, nil, "git", args...)
 		if err != nil {
 			continue
 		}
+		mine := me.with(r.Root)
 		for _, line := range strings.Split(string(log), "\n") {
-			p := strings.SplitN(line, "\x1f", 3)
-			if len(p) != 3 || hashes[p[0]] {
+			p := strings.SplitN(line, "\x1f", 5)
+			if len(p) != 5 || hashes[p[0]] || !mine.is(p[2], p[3]) {
 				continue
 			}
+			p = []string{p[0], p[1], p[4]}
 			t, err := time.Parse(time.RFC3339, p[1])
 			if err != nil || t.Before(from) || !t.Before(to) {
 				continue
@@ -403,6 +403,58 @@ func collectGit(cfg Config, dirs []string, from, to time.Time) ([]Commit, Source
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out, SourceStatus{State: "ok", Count: len(out)}
+}
+
+// identity is who counts as the user in git history: any of their names
+// or email addresses. People commit under several (a work address, a
+// personal one, a full name in one repo and a nickname in another), so
+// one address from git config is not enough.
+type identity struct{ names, emails map[string]bool }
+
+func (id identity) add(v string) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch {
+	case v == "":
+	case strings.Contains(v, "@"):
+		id.emails[v] = true
+	default:
+		id.names[v] = true
+	}
+}
+
+func (id identity) is(name, email string) bool {
+	return id.emails[strings.ToLower(strings.TrimSpace(email))] || id.names[strings.ToLower(strings.TrimSpace(name))]
+}
+
+// whoAmI gathers the user's identities: git's global name and email, this
+// computer's account name, and the authors setting.
+func whoAmI(cfg Config) identity {
+	id := identity{names: map[string]bool{}, emails: map[string]bool{}}
+	for _, key := range []string{"user.name", "user.email"} {
+		if out, err := runTool(10*time.Second, nil, "git", "config", "--global", "--get-all", key); err == nil {
+			for _, v := range strings.Split(string(out), "\n") {
+				id.add(v)
+			}
+		}
+	}
+	if u, err := user.Current(); err == nil {
+		id.add(u.Name)
+	}
+	for _, v := range cfg.Authors {
+		id.add(v)
+	}
+	return id
+}
+
+// with adds the name and email a repository is set to commit as.
+func (id identity) with(repo string) identity {
+	out := identity{names: maps.Clone(id.names), emails: maps.Clone(id.emails)}
+	for _, key := range []string{"user.name", "user.email"} {
+		if v, err := runTool(10*time.Second, nil, "git", "-C", repo, "config", key); err == nil {
+			out.add(string(v))
+		}
+	}
+	return out
 }
 
 // ---- Lark / Feishu calendar ----
