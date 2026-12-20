@@ -438,33 +438,7 @@ func newServer(port int) http.Handler {
 		sendJSON(w, 200, map[string]any{"ok": true, "started": true})
 	})
 
-	// One conversation turn at a time: turns run commands that change files.
-	var chatting sync.Mutex
-	mux.HandleFunc("POST /api/chat", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Message string `json:"message"`
-			Session string `json:"session"`
-			Date    string `json:"date"`
-		}
-		err := readBody(r, &body)
-		if err == nil && strings.TrimSpace(body.Message) == "" {
-			err = usageErr("", "the message is empty.")
-		}
-		if _, derr := time.Parse(dateFmt, body.Date); derr != nil {
-			body.Date = time.Now().Format(dateFmt)
-		}
-		var reply ChatReply
-		if err == nil {
-			chatting.Lock()
-			reply, err = chat(loadConfig(), strings.TrimSpace(body.Message), body.Session, body.Date)
-			chatting.Unlock()
-		}
-		if err != nil {
-			sendErr(w, err)
-			return
-		}
-		sendJSON(w, 200, reply)
-	})
+	chatRoutes(mux)
 
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		cfg := loadConfig()

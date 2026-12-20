@@ -322,7 +322,7 @@ const EN = {
   '今年': 'This year', '全部': 'All time', '本季度': 'This quarter', '上季度': 'Last quarter', '选择季度…': 'Pick a quarter…',
   '{0}投入在项目上': '{0}, on projects', '有活动的天数': 'Active days', '重心': 'Main focus', '项目之外': 'Outside projects', '会议 {0} · 补充 {1}': 'meetings {0} · notes {1}',
   '每周投入': 'Time per week', '每月投入': 'Time per month', '{0}没有统计到活动。': 'No activity in {0}.', '各季度的重心': 'Focus by quarter',
-  '查看表格': 'Show as a table', '项目': 'Project', '时间': 'Time', '占比': 'Share', '天数': 'Days', '对话': 'Prompts', '提交': 'Commits',
+  '查看表格': 'Show as a table', '项目名': 'Project', '时间': 'Time', '占比': 'Share', '天数': 'Days', '对话': 'Prompts', '提交': 'Commits',
   '其他项目': 'Other projects', '{0} 这一周': 'Week of {0}',
   '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
@@ -386,13 +386,13 @@ const EN = {
   '助手': 'Assistant',
   '命令行': 'Command line',
   '未知': 'Unknown',
-  '生成': 'Generated',
-  '重新生成': 'Regenerated',
+  '生成了': 'Generated',
+  '重新生成了': 'Regenerated',
   '补充了新内容': 'Added new material',
-  '修改': 'Edited',
-  '起草': 'Drafted',
-  '恢复旧版本': 'Restored an old version',
-  '清空': 'Cleared',
+  '修改了': 'Edited',
+  '起草了': 'Drafted',
+  '恢复了旧版本': 'Restored an old version',
+  '清空了': 'Cleared',
   '开始记录前的版本': 'Version from before the log',
   '当前': 'current',
   '点左边的一条，查看那个版本的内容。': 'Pick an entry on the left to read that version.',
@@ -401,6 +401,8 @@ const EN = {
   '这一次把内容清空了。': 'The content was cleared here.',
   'AI = 自动生成；你 = 在网页上改的；助手 = 右下角对话；命令行 = 你或其他 AI 用命令改的': 'AI = generated; You = edited on this page; Assistant = the chat here; Command line = you or another AI using commands',
   '关闭': 'Close',
+  '已 {0} 分钟': '{0} min so far',
+  '刷新或关掉页面不会中断，回来就能看到结果。': 'Reloading or closing the page does not stop it; the answer will be here when you come back.',
   '还没有记录。从下一次生成或修改开始记录。': 'Nothing logged yet. The log starts with the next build or edit.',
   '已恢复': 'Restored',
   '在 Finder 中显示': 'Show in Finder',
@@ -591,7 +593,7 @@ function annotateEffort(root, e) {
 
 // ---- change log ----
 const WHO = { ai: 'AI', daybook: 'Daybook', you: '你', assistant: '助手', cli: '命令行', unknown: '未知' };
-const ACTION = { written: '生成', rewritten: '重新生成', appended: '补充了新内容', edited: '修改', drafted: '起草', restored: '恢复旧版本', cleared: '清空', earlier: '开始记录前的版本' };
+const ACTION = { written: '生成了', rewritten: '重新生成了', appended: '补充了新内容', edited: '修改了', drafted: '起草了', restored: '恢复了旧版本', cleared: '清空了', earlier: '开始记录前的版本' };
 async function openHistory(doc) {
   let r;
   try { r = await api('GET', '/api/history?doc=' + encodeURIComponent(doc)); } catch (e) { toast(L('失败：') + e.message); return; }
@@ -843,7 +845,7 @@ function renderAnalysis(period) {
     }).join('')}</div>` : ''}
 
     ${total ? `<details class="tbl"><summary>${L('查看表格')}</summary><table>
-      <tr><th>${L('项目')}</th><th>${L('时间')}</th><th>${L('占比')}</th><th>${L('天数')}</th><th>${L('对话')}</th><th>${L('提交')}</th></tr>
+      <tr><th>${L('项目名')}</th><th>${L('时间')}</th><th>${L('占比')}</th><th>${L('天数')}</th><th>${L('对话')}</th><th>${L('提交')}</th></tr>
       ${order.map(p => `<tr><td>${esc(p)}</td><td>${hrs(sum[p])}</td><td>${Math.round(100 * sum[p] / total)}%</td><td>${active[p]}</td><td>${prompts[p] || 0}</td><td>${commits[p] || 0}</td></tr>`).join('')}
     </table></details>` : ''}`;
 
@@ -1453,7 +1455,7 @@ $('#nav-status').onclick = openStatus;
 $('#nav-config').onclick = openConfig;
 
 // ---- chat ----
-const chatState = { session: '', busy: false };
+const chatState = { busy: false, poll: null };
 const HINTS = ['补一下前三天的日报', '昨天我做了什么？', '加个 to do：', '把这篇日报改得更简短', '反馈问题或建议：'];
 function chatAdd(kind, html) {
   const el = document.createElement('div');
@@ -1463,30 +1465,37 @@ function chatAdd(kind, html) {
   $('#chat-log').scrollTop = $('#chat-log').scrollHeight;
   return el;
 }
-function chatReset() {
-  chatState.session = '';
-  $('#chat-log').innerHTML = '';
-  chatAdd('ai', esc(L('可以直接告诉我想做什么：补某天的日报、修改内容、记 to do、查看或调整设置、更新项目 roadmap。我会用 daybook 和 cadence 命令替你操作。')));
-  $('#chat-hints').innerHTML = HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
-}
-async function chatSend(text) {
-  if (chatState.busy || !text.trim()) return;
-  chatState.busy = true;
-  $('#chat-send').disabled = true;
-  $('#chat-hints').innerHTML = '';
-  chatAdd('me', esc(text));
-  const wait = chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）'));
-  try {
-    const r = await api('POST', '/api/chat', { message: text, session: chatState.session, date: state.date });
-    if (r.session) chatState.session = r.session;
-    wait.remove();
-    chatAdd('ai', markdown(r.reply || L('（没有回复内容）')));
-  } catch (e) {
-    wait.remove();
-    chatAdd('err', esc(e.message));
+const chatWelcome = () => chatAdd('ai', esc(L('可以直接告诉我想做什么：补某天的日报、修改内容、记 to do、查看或调整设置、更新项目 roadmap。我会用 daybook 和 cadence 命令替你操作。')));
+// Draws the conversation the server holds. Called on load, after sending,
+// and while a turn runs; the turn itself runs on the server, so a reload
+// or a closed tab loses nothing.
+function chatRender(st) {
+  const log = $('#chat-log');
+  log.innerHTML = '';
+  chatWelcome();
+  for (const m of st.messages) {
+    chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) : esc(m.text));
   }
-  chatState.busy = false;
-  $('#chat-send').disabled = false;
+  if (st.busy) {
+    const mins = Math.floor((Date.now() - new Date(st.since)) / 60000);
+    chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）') + (mins >= 1 ? ' · ' + L('已 {0} 分钟', mins) : '') +
+      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>`);
+  }
+  $('#chat-hints').innerHTML = st.messages.length || st.busy ? '' : HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
+  $('#chat-send').disabled = !!st.busy;
+}
+async function chatSync() {
+  let st;
+  try { st = await api('GET', '/api/chat'); } catch (_) { return; }
+  const was = chatState.busy;
+  chatState.busy = st.busy;
+  chatRender(st);
+  clearTimeout(chatState.poll);
+  if (st.busy) chatState.poll = setTimeout(chatSync, 2000);
+  else if (was) chatDone();
+  return st;
+}
+async function chatDone() {
   // The assistant may have changed anything; show the current state.
   try {
     reloadTheme();
@@ -1496,8 +1505,27 @@ async function chatSend(text) {
     else if (!state.editing && state.page === 'summary') await openSummary(state.summary.period.name);
   } catch (_) {}
 }
-$('#chat-open').onclick = () => { $('#chat').hidden = false; $('#chat-open').hidden = true; if (!$('#chat-log').children.length) chatReset(); $('#chat-input').focus(); };
-$('#chat-close').onclick = () => { $('#chat').hidden = true; $('#chat-open').hidden = false; };
+async function chatReset() {
+  try { chatRender(await api('POST', '/api/chat/new')); } catch (e) { toast(L('失败：') + e.message); }
+}
+async function chatSend(text) {
+  if (chatState.busy || !text.trim()) return;
+  chatState.busy = true;
+  $('#chat-send').disabled = true;
+  try { await api('POST', '/api/chat', { message: text, date: state.date }); }
+  catch (e) { chatState.busy = false; $('#chat-send').disabled = false; toast(L('失败：') + e.message); return; }
+  chatState.busy = false;   // chatSync takes the real state from the server
+  const st = await chatSync();
+  if (st && !st.busy) chatDone();   // it may already have finished
+}
+const setChatOpen = open => {
+  $('#chat').hidden = !open; $('#chat-open').hidden = open;
+  try { localStorage.setItem('daybook-chat-open', open ? '1' : ''); } catch (_) {}
+};
+// On load: reopen the panel if it was open or a turn is still running.
+chatSync().then(st => { if (st && (st.busy || localStorage.getItem('daybook-chat-open'))) setChatOpen(true); });
+$('#chat-open').onclick = () => { setChatOpen(true); chatSync(); $('#chat-input').focus(); };
+$('#chat-close').onclick = () => setChatOpen(false);
 $('#chat-new').onclick = chatReset;
 $('#chat-hints').addEventListener('click', e => {
   const b = e.target.closest('button');

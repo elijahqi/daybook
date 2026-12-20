@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -76,7 +78,7 @@ func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
 		input = chatPreamble(cfg, viewing) + message
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
 	// The same neutral directory the summarizer uses; sessions started here
@@ -122,4 +124,125 @@ func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
 	// A command line that prints plain text instead of JSON still works, one
 	// message at a time.
 	return ChatReply{Reply: text}, nil
+}
+
+// The conversation lives on the server, not in the page: a turn keeps
+// running when the page is reloaded or closed, and the page shows the whole
+// conversation, and whether a turn is still running, when it comes back.
+
+// ChatMessage is one bubble: me (the user), ai (Markdown), err.
+type ChatMessage struct {
+	Kind string    `json:"kind"`
+	Text string    `json:"text"`
+	Time time.Time `json:"t"`
+}
+
+// ChatState is the current conversation, kept in chat.json.
+type ChatState struct {
+	Session  string        `json:"session"`
+	Messages []ChatMessage `json:"messages"`
+	Busy     bool          `json:"busy"`
+	Since    time.Time     `json:"since,omitempty"` // when the running turn started
+}
+
+var (
+	chatMu  sync.Mutex
+	chatNow ChatState
+	chatRan bool // chat.json read once
+)
+
+func chatPath() string { return filepath.Join(homeDir(), "chat.json") }
+
+// loadChat must be called with chatMu held.
+func loadChat() {
+	if chatRan {
+		return
+	}
+	chatRan = true
+	if raw, err := os.ReadFile(chatPath()); err == nil {
+		_ = json.Unmarshal(raw, &chatNow)
+	}
+	// A turn that was running when the server stopped will never answer.
+	if chatNow.Busy {
+		chatNow.Busy = false
+		chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: "Daybook restarted while this was running, so the answer was lost. Changes it had already made are kept; ask again to check.", Time: time.Now()})
+	}
+	if chatNow.Messages == nil {
+		chatNow.Messages = []ChatMessage{}
+	}
+}
+
+func saveChat() { _ = writeJSON(chatPath(), chatNow) }
+
+func chatRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/chat", func(w http.ResponseWriter, r *http.Request) {
+		chatMu.Lock()
+		loadChat()
+		st := chatNow
+		chatMu.Unlock()
+		sendJSON(w, 200, st)
+	})
+
+	// Starts a turn and returns at once; the page polls GET /api/chat.
+	mux.HandleFunc("POST /api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Message string `json:"message"`
+			Date    string `json:"date"`
+		}
+		err := readBody(r, &body)
+		msg := strings.TrimSpace(body.Message)
+		if err == nil && msg == "" {
+			err = usageErr("", "the message is empty.")
+		}
+		if err != nil {
+			sendErr(w, err)
+			return
+		}
+		if _, derr := time.Parse(dateFmt, body.Date); derr != nil {
+			body.Date = time.Now().Format(dateFmt)
+		}
+		chatMu.Lock()
+		loadChat()
+		if chatNow.Busy {
+			chatMu.Unlock()
+			sendErr(w, fail("", "the assistant is still working on the last message."))
+			return
+		}
+		chatNow.Busy, chatNow.Since = true, time.Now()
+		chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "me", Text: msg, Time: time.Now()})
+		session := chatNow.Session
+		saveChat()
+		st := chatNow
+		chatMu.Unlock()
+
+		go func() {
+			reply, err := chat(loadConfig(), msg, session, body.Date)
+			chatMu.Lock()
+			defer chatMu.Unlock()
+			chatNow.Busy, chatNow.Since = false, time.Time{}
+			if err != nil {
+				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now()})
+			} else {
+				if reply.Session != "" {
+					chatNow.Session = reply.Session
+				}
+				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now()})
+			}
+			saveChat()
+		}()
+		sendJSON(w, 200, st)
+	})
+
+	mux.HandleFunc("POST /api/chat/new", func(w http.ResponseWriter, r *http.Request) {
+		chatMu.Lock()
+		defer chatMu.Unlock()
+		loadChat()
+		if chatNow.Busy {
+			sendErr(w, fail("", "wait for the assistant to finish before starting a new chat."))
+			return
+		}
+		chatNow = ChatState{Messages: []ChatMessage{}}
+		saveChat()
+		sendJSON(w, 200, chatNow)
+	})
 }
