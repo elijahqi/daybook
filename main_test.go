@@ -964,6 +964,12 @@ func TestLANAccess(t *testing.T) {
 		t.Fatalf("the code sets a cookie and is dropped from the address: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	cookie := rec.Result().Cookies()[0]
+	if cookie.SameSite != http.SameSiteLaxMode || cookie.MaxAge < 399*24*3600 {
+		t.Fatalf("the cookie must survive opening the page from another app: %+v", cookie)
+	}
+	if again := get("192.168.1.5:7788", "192.168.1.9:1", "/day/2026-12-20", cookie); len(again.Result().Cookies()) != 1 {
+		t.Fatal("each visit renews the cookie")
+	}
 	if get("192.168.1.5:7788", "192.168.1.9:1", "/api/days", cookie).Code != 200 {
 		t.Fatal("with the cookie, the device is let in")
 	}

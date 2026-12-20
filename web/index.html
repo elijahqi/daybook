@@ -240,6 +240,10 @@
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
   .toast.show { opacity: 1; }
   table { width: 100%; border-collapse: collapse; }
+  .md-table { overflow-x: auto; margin: 8px 0 12px; }
+  .md-table table { width: auto; min-width: 50%; font-size: 13.5px; }
+  .md-table th, .md-table td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  .md-table th { color: var(--dim); font-weight: 600; }
   td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   td.k { white-space: nowrap; font-weight: 600; width: 1%; }
   .state { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
@@ -596,10 +600,24 @@ function markdown(src) {
   const closeLists = (to = 0) => { while (stack.length > to) { out.push('</li></ul>'); stack.pop(); } };
   let para = [];
   const flush = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
-  for (const raw of src.split('\n')) {
-    const line = raw.replace(/\s+$/, '');
+  const lines = src.split('\n');
+  const isRow = l => /^\s*\|.*\|\s*$/.test(l);
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\s+$/, '');
     let m;
     if (!line.trim()) { flush(); closeLists(); continue; }
+    // A table: a header row, a |---|---| row, then body rows.
+    if (isRow(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1]) && isRow(lines[i + 1])) {
+      flush(); closeLists();
+      const align = cells(lines[i + 1]).map(c => c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : '');
+      const td = (tag, c, k) => `<${tag}${align[k] ? ` style="text-align:${align[k]}"` : ''}>${inline(c)}</${tag}>`;
+      let html = '<div class="md-table"><table><thead><tr>' + cells(line).map((c, k) => td('th', c, k)).join('') + '</tr></thead><tbody>';
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) html += '<tr>' + cells(lines[i]).map((c, k) => td('td', c, k)).join('') + '</tr>';
+      i--;
+      out.push(html + '</tbody></table></div>');
+      continue;
+    }
     if (/^\s*<!--.*-->\s*$/.test(line)) continue;
     if ((m = line.match(/^(#{1,4})\s+(.*)$/))) {
       flush(); closeLists();

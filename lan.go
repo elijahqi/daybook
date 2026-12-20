@@ -197,6 +197,17 @@ func fromLoopback(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// setAccessCookie remembers the code on the device for 400 days, the most
+// browsers keep a cookie. Lax, not Strict: a Strict cookie is held back
+// when the page is opened from another app or site (a bookmark on the home
+// screen, a link in a message), which showed the lock page as if the code
+// had run out. Writes still need the X-Daybook header, which no other site
+// can send.
+func setAccessCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{Name: tokenCookie, Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteLaxMode, MaxAge: 400 * 24 * 3600})
+}
+
 // lanAllowed reports whether a request from another device may in, and sets
 // the cookie when it brought the code in the address.
 func lanAllowed(w http.ResponseWriter, r *http.Request) bool {
@@ -208,11 +219,15 @@ func lanAllowed(w http.ResponseWriter, r *http.Request) bool {
 		return v != "" && subtle.ConstantTimeCompare([]byte(v), []byte(cfg.AccessToken)) == 1
 	}
 	if c, err := r.Cookie(tokenCookie); err == nil && ok(c.Value) {
+		// Each page load starts the 400 days again, so a device in use
+		// never has to bring the code back.
+		if r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/") {
+			setAccessCookie(w, cfg.AccessToken)
+		}
 		return true
 	}
 	if r.Method == http.MethodGet && ok(r.URL.Query().Get("code")) {
-		http.SetCookie(w, &http.Cookie{Name: tokenCookie, Value: cfg.AccessToken, Path: "/", HttpOnly: true,
-			SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+		setAccessCookie(w, cfg.AccessToken)
 		// Drop the code from the address bar and history.
 		q := r.URL.Query()
 		q.Del("code")
