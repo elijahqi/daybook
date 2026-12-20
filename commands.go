@@ -305,6 +305,24 @@ func commands() []*Cmd {
 			Run: cmdInstructions,
 		},
 		{
+			Path:    []string{"theme"},
+			Summary: "Show or change the look of the web page.",
+			Discussion: "A theme is CSS loaded after the built-in styles, kept in ~/.daybook/theme.css; the page picks it up on reload. " +
+				"With no option it prints the current theme, or the variables a theme can set when there is none. " +
+				"Light or dark is the separate setting `appearance`.\n\n" + themeVariables,
+			Opts: []Opt{
+				{Name: "set", Value: "css", Summary: "Replace the theme with this CSS."},
+				{Name: "file", Value: "path", Summary: "Replace it with this file. `-` reads stdin."},
+				{Name: "clear", Summary: "Go back to the built-in look."},
+			},
+			Examples: []string{
+				`daybook theme --set ':root { --accent: #8a4b2a; --accent-soft: #f4e6dc; } :root[data-dark] { --accent: #e0a37c; --accent-soft: #3a2a20; }'`,
+				"daybook theme --file ~/my-theme.css",
+				"daybook config set appearance dark",
+			},
+			Run: cmdTheme,
+		},
+		{
 			Path:    []string{"update", "check"},
 			Summary: "Ask whether a newer version has been released.",
 			Run: func(c *Ctx) (any, string, error) {

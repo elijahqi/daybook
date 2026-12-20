@@ -36,6 +36,7 @@ type Config struct {
 	SummarizerCmd string   `json:"summarizer_cmd" help:"command that writes the daily report: reads the prompt on stdin, prints the answer. Runs every day, so a small fast model is recommended (default: Claude Haiku). none writes a plain outline without a model"`
 	ReviewCmd     string   `json:"review_cmd" help:"command that writes month, quarter and year reviews and drafts roadmaps. It weighs many days against each other and runs rarely, so a stronger model is recommended (default: Claude Sonnet). Empty uses summarizer_cmd"`
 	ChatCmd       string   `json:"chat_cmd" help:"command behind the page's chat box: a Claude Code compatible command line allowed to run only daybook and cadence. Default is Claude Haiku; switch its --model to sonnet if it fumbles multi-step requests. none turns the chat off"`
+	Appearance    string   `json:"appearance" help:"auto follows the system's light or dark mode; light or dark fixes it. Colours and anything else are changed with a theme: daybook theme"`
 	ShellEnv      string   `json:"shell_env" help:"on runs the AI commands with the environment of your login shell, so a token, API key, proxy or PATH set in ~/.zshrc works the same as in a terminal (read at run time, kept in memory, never saved); off uses only the environment Daybook was started with"`
 	UpdateCheck   string   `json:"update_check" help:"on looks for a new version a few times a day and shows it on the page and in the menu bar; off never asks. Installing is always a click or a command, never automatic"`
 	UpdateRepo    string   `json:"update_repo" help:"GitHub repository releases are read from"`
@@ -119,6 +120,7 @@ func defaultConfig() Config {
 		Exclude:       defaultExclude(),
 		UpdateCheck:   "on",
 		ShellEnv:      "on",
+		Appearance:    "auto",
 		UpdateRepo:    defaultUpdateRepo,
 	}
 }
@@ -338,6 +340,10 @@ func validateSetting(key, value string) error {
 	case "update_check", "shell_env":
 		if value != "on" && value != "off" {
 			return usageErr("", "%s is on or off, not %q.", key, value)
+		}
+	case "appearance":
+		if value != "auto" && value != "light" && value != "dark" {
+			return usageErr("", "appearance is auto, light or dark, not %q.", value)
 		}
 	case "ui_language":
 		if value != "auto" && value != "zh" && value != "en" {

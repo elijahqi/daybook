@@ -39,6 +39,9 @@ Every command is non-interactive and takes ` + "`--json`" + `.
   last-quarter / this-year; ` + "`daybook summary show <period>`" + ` to read one.
 - How reports should be written (template, grouping, what to leave out): ` + "`daybook instructions --set \"<requirements>\"`" + `;
   with no option it prints the current ones.
+- The look of the page: ` + "`daybook config set appearance auto|light|dark`" + `, and any colours, fonts or
+  layout with a theme, ` + "`daybook theme --set '<css>'`" + ` (` + "`daybook theme`" + ` lists the CSS variables;
+  ` + "`--clear`" + ` restores the default). The user reloads the page to see it.
 - Settings come with recommendations: ` + "`daybook config list --json`" + ` gives each one's ` + "`default`" + ` (the
   recommended value) and ` + "`help`" + ` (why). Keep them unless the user asks otherwise; in particular the
   daily report uses a small model on purpose (it runs every day) and reviews use a stronger one.

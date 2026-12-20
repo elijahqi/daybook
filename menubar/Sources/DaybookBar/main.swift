@@ -106,6 +106,19 @@ enum UI {
         return !(Locale.preferredLanguages.first ?? "en").lowercased().hasPrefix("zh")
     }
 
+    /// The appearance setting: nil follows the system.
+    static var appearance: NSAppearance? {
+        let config = Daybook.home.appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: config),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let v = obj["appearance"] as? String else { return nil }
+        switch v {
+        case "light": return NSAppearance(named: .aqua)
+        case "dark": return NSAppearance(named: .darkAqua)
+        default: return nil
+        }
+    }
+
     static let en: [String: String] = [
         "素材": "Note", "To do": "To-do", "上次": "Earlier", "昨天": "Yesterday",
         "%d 次对话": "%d prompts", "%d 次提交": "%d commits",
@@ -550,6 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover.performClose(nil)
             return
         }
+        popover.appearance = UI.appearance
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         NSApp.activate(ignoringOtherApps: true)

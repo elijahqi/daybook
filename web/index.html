@@ -9,11 +9,13 @@
     --bg: #fbfaf8; --panel: #f3f1ed; --line: #e3dfd8; --text: #24221f; --dim: #7a756c;
     --accent: #2f6f5e; --accent-soft: #e2efea; --warn: #b4541f; --warn-soft: #fbeadf;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #1b1a18; --panel: #232220; --line: #35332f; --text: #e9e5de; --dim: #98928a;
-      --accent: #7fc4ae; --accent-soft: #24362f; --warn: #e8a070; --warn-soft: #3a2a1f;
-    }
+  :root { color-scheme: light; }
+  /* data-dark is set by the script below from the appearance setting, so a
+     theme styles dark mode with :root[data-dark] whatever the system says. */
+  :root[data-dark] {
+    color-scheme: dark;
+    --bg: #1b1a18; --panel: #232220; --line: #35332f; --text: #e9e5de; --dim: #98928a;
+    --accent: #7fc4ae; --accent-soft: #24362f; --warn: #e8a070; --warn-soft: #3a2a1f;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
@@ -140,6 +142,7 @@
   .md.notes { border-left: 3px solid var(--line); padding-left: 14px; margin-top: 12px; font-size: 14px; }
   .side-empty { padding: 10px; color: var(--dim); font-size: 12px; }
   nav.days .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-right: 8px; }
+  h3.sub { font-size: 14px; margin: 18px 0 6px; font-weight: 600; }
   h2.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 30px 0 10px; font-weight: 600; }
   .md.roadmap h2 { font-size: 15px; margin: 16px 0 4px; }
   textarea.editor.short { min-height: 280px; }
@@ -152,6 +155,19 @@
   .tl-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
   .tl-day .md ul { margin: 6px 0; }
 </style>
+<link rel="stylesheet" href="/theme.css">
+<script>
+// Before first paint, so the page does not flash the wrong mode.
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+let appearance = localStorage.getItem('daybook-appearance') || 'auto';
+function applyAppearance(a) {
+  if (a) { appearance = a; localStorage.setItem('daybook-appearance', a); }
+  const dark = appearance === 'dark' || (appearance === 'auto' && darkQuery.matches);
+  document.documentElement.toggleAttribute('data-dark', dark);
+}
+applyAppearance();
+darkQuery.addEventListener('change', () => applyAppearance());
+</script>
 </head>
 <body>
 <aside>
@@ -194,6 +210,8 @@ const EN = {
   '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '项目主页 ↗': 'Project page ↗', '项目主页': 'Project page', '更新记录': 'Release notes',
+  '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '自定义主题': 'Custom theme', '保存主题': 'Save theme', '主题已保存': 'Theme saved', '可用的变量': 'Variables a theme can set',
+  '一段 CSS，加载在内置样式之后，可以改颜色、字体、间距等任何东西。也可以让 AI 来改：对它说"把 Daybook 换成暖色调"，它会用 daybook theme 命令。清空后保存即恢复默认。': 'CSS loaded after the built-in styles: colours, fonts, spacing, anything. Or ask an AI — "give Daybook warmer colours" — and it uses the daybook theme command. Save it empty to go back to the default.',
   '界面语言': 'Interface language', '跟随系统': 'Follow the system',
   '网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。': 'Language of this page and the menu bar. The language reports are written in is a separate setting (language) and follows the language you write in.',
   '日期': 'Days', '项目': 'Projects', '总结': 'Reviews',
@@ -345,6 +363,7 @@ async function loadDays() {
   applyStaticText();
   $('#host').textContent = d.host + ' · ' + d.version;
   state.version = d.version;
+  applyAppearance(d.appearance || 'auto');
   $('#nav-project').href = d.project;
   $('#nav-project').title = d.project;
   if (!state.date) state.date = (d.days.find(x => x.report) || d.days[0]).date;
@@ -633,6 +652,11 @@ $('#view').addEventListener('click', async e => {
     case 'source-on':
       await api('PUT', '/api/config', { key: 'disabled_sources', value: el.dataset.src, op: act === 'source-off' ? 'add' : 'rm' });
       return openStatus();
+    case 'save-theme':
+      await api('PUT', '/api/theme', { css: $('#theme-css').value });
+      // Swap the stylesheet in place so the new theme shows without a reload.
+      $('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
+      return toast(L('主题已保存'));
     case 'update-check': await loadUpdate(true); return openConfig();
     case 'update-install': return installUpdate();
     case 'save-instructions':
@@ -692,10 +716,10 @@ async function openConfig() {
   if (!leaving()) return;
   state.page = 'config'; renderSide();
   $('#nav-config').classList.add('on'); $('#nav-status').classList.remove('on');
-  const [c, ins] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions')]);
+  const [c, ins, th] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/theme')]);
   const u = state.update || { available: false };
   const ui = (c.settings.find(k => k.key === 'ui_language') || {}).value || 'auto';
-  c.settings = c.settings.filter(k => k.key !== 'ui_language');
+  c.settings = c.settings.filter(k => k.key !== 'ui_language' && k.key !== 'appearance');
   $('#view').innerHTML = `<header class="day"><h1>${L('设置')}</h1></header>
     <h2 class="sec">${L('版本')}</h2>
     <p>${L('当前版本 {0}', esc(state.version))} · ${u.error ? esc(L('无法检查更新：{0}', u.error)) : (u.available ? L('可更新到 {0}', esc(u.latest)) : L('已是最新版本'))}
@@ -712,6 +736,17 @@ async function openConfig() {
       <option value="en" ${ui === 'en' ? 'selected' : ''}>English</option>
     </select>
     <p class="help">${L('网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。')}</p>
+    <h2 class="sec">${L('外观')}</h2>
+    <select id="appearance">
+      <option value="auto" ${th.appearance === 'auto' ? 'selected' : ''}>${L('跟随系统')}</option>
+      <option value="light" ${th.appearance === 'light' ? 'selected' : ''}>${L('浅色')}</option>
+      <option value="dark" ${th.appearance === 'dark' ? 'selected' : ''}>${L('深色')}</option>
+    </select>
+    <h3 class="sub">${L('自定义主题')}</h3>
+    <p class="help">${L('一段 CSS，加载在内置样式之后，可以改颜色、字体、间距等任何东西。也可以让 AI 来改：对它说"把 Daybook 换成暖色调"，它会用 daybook theme 命令。清空后保存即恢复默认。')}</p>
+    <textarea id="theme-css" rows="6" spellcheck="false" style="font-family:ui-monospace,Menlo,monospace;font-size:12px" placeholder=":root { --accent: #8a4b2a; --accent-soft: #f4e6dc; }&#10;:root[data-dark] { --accent: #e0a37c; --accent-soft: #3a2a20; }">${esc(th.css)}</textarea>
+    <details class="help"><summary>${L('可用的变量')}</summary><pre style="white-space:pre-wrap">${esc(th.variables)}</pre></details>
+    <div class="bar" style="margin:10px 0 30px"><button class="btn primary" data-act="save-theme">${L('保存主题')}</button></div>
     <h2 class="sec">${L('日报要求')}</h2>
     <p class="help">${L('用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。')}</p>
     <textarea id="instructions" rows="7" style="font-family:inherit" placeholder="${L('例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。')}">${esc(ins.instructions)}</textarea>
@@ -724,6 +759,11 @@ async function openConfig() {
       <td style="width:1%"><button class="btn" data-act="set">${L('保存')}</button></td></tr>`).join('')}</table>`;
 }
 $('#view').addEventListener('change', async e => {
+  if (e.target.id === 'appearance') {
+    try { await api('PUT', '/api/config', { key: 'appearance', value: e.target.value }); applyAppearance(e.target.value); }
+    catch (err) { toast(L('失败：') + err.message); }
+    return;
+  }
   if (e.target.id !== 'ui-language') return;
   try {
     await api('PUT', '/api/config', { key: 'ui_language', value: e.target.value });

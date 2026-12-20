@@ -658,3 +658,26 @@ func TestSwapDirRestoresOnFailure(t *testing.T) {
 		t.Errorf("the old version must be back in place, found %q", raw)
 	}
 }
+
+func TestTheme(t *testing.T) {
+	cfg := sandbox(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(saveConfig(cfg))
+	must(configSet(&cfg, "appearance", "dark", "set"))
+	if err := configSet(&cfg, "appearance", "purple", "set"); err == nil {
+		t.Fatal("an unknown appearance was accepted")
+	}
+	must(saveTheme(":root { --accent: red; }"))
+	if !strings.Contains(readTheme(), "--accent: red") {
+		t.Fatal("theme not saved")
+	}
+	must(saveTheme("  "))
+	if _, err := os.Stat(themePath()); !os.IsNotExist(err) {
+		t.Fatal("an empty theme should remove the file")
+	}
+}

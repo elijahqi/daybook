@@ -115,6 +115,10 @@ Never assistant replies, tool output or file contents.
 - Say how reports should be written (template, grouping, what to leave out):
   `daybook instructions --set "..."`, or the settings page. It is added to the
   built-in rules and wins where they disagree.
+- Change how the page looks: `daybook config set appearance dark` (or
+  `light`, `auto`), and any colours, fonts or layout with a theme —
+  `daybook theme --set '<css>'`; `daybook theme` lists the CSS variables. Or
+  ask an agent: "give Daybook warmer colours".
 - Leave a folder out entirely: `daybook config add exclude ~/personal`
 - Use another AI command line or a wrapper — anything that reads the prompt on
   stdin and prints only the answer: `daybook config set summarizer_cmd "<cmd>"`,

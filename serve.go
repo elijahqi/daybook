@@ -80,9 +80,13 @@ func newServer(port int) http.Handler {
 	// One build at a time: two would call the model twice for the same day.
 	var building sync.Mutex
 
+	themeRoutes(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
+		// Nothing on the page, a theme included, may reach the internet: a
+		// stylesheet could otherwise send what is on the page elsewhere.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
 		_, _ = w.Write(indexHTML)
 	})
 
@@ -104,7 +108,7 @@ func newServer(port int) http.Handler {
 			days = append([]day{{today, false}}, days...)
 		}
 		cfg := loadConfig()
-		sendJSON(w, 200, map[string]any{"today": today, "days": days, "host": cfg.Host, "version": Version, "uiLanguage": cfg.UILanguage, "binary": selfForUpdate(), "project": projectURL(cfg)})
+		sendJSON(w, 200, map[string]any{"today": today, "days": days, "host": cfg.Host, "version": Version, "uiLanguage": cfg.UILanguage, "appearance": cfg.Appearance, "binary": selfForUpdate(), "project": projectURL(cfg)})
 	})
 
 	mux.HandleFunc("GET /api/day/{date}", func(w http.ResponseWriter, r *http.Request) {
