@@ -535,17 +535,22 @@ func cmdServe(c *Ctx) (any, string, error) {
 		port = n
 	}
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	if cfg.Listen == "lan" || port < 1024 {
+		// macOS lets anyone listen on a low port only on every address; the
+		// guard still refuses other devices unless network access is on.
+		addr = fmt.Sprintf(":%d", port)
+	}
 	if cfg.Listen == "lan" {
 		ensureToken(&cfg)
-		addr = fmt.Sprintf(":%d", port)
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, "", fail("pick another with `daybook config set port <n>`, or it may already be running: `daybook doctor`",
 			"cannot listen on port %d: %v", port, err)
 	}
-	fmt.Fprintf(os.Stderr, "daybook is serving http://localhost:%d\n", port)
+	fmt.Fprintf(os.Stderr, "daybook is serving %s\n", pageURL(port))
 	if cfg.Listen == "lan" {
+		go publishName(port)
 		fmt.Fprintf(os.Stderr, "and on the network: %s (with the access code; see Settings)\n", strings.Join(lanAddresses(port), ", "))
 	}
 	return nil, "", http.Serve(ln, newServer(port))

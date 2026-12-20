@@ -449,9 +449,9 @@ func cmdInit(c *Ctx) (any, string, error) {
 		text += "\nNo folders with git repositories were found in your home folder; add one with `daybook config add scan_roots <folder>`.\n"
 	}
 	if cfg.Role == "hub" {
-		res["url"] = fmt.Sprintf("http://localhost:%d", cfg.Port)
+		res["url"] = pageURL(cfg.Port)
 		res["summarizer"] = cfg.SummarizerCmd
-		text += fmt.Sprintf("\nReports: http://localhost:%d   First report: daybook build\n", cfg.Port)
+		text += fmt.Sprintf("\nReports: %s   First report: daybook build\n", pageURL(cfg.Port))
 	}
 	for _, w := range warnings {
 		text += "warning: " + w + "\n"

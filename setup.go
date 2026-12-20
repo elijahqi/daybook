@@ -350,7 +350,7 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 			add("schedule", "problem", "the daily run is not scheduled", "daybook init")
 		}
 		if serverUp(cfg.Port) {
-			add("web page", "ok", fmt.Sprintf("http://localhost:%d", cfg.Port), "")
+			add("web page", "ok", pageURL(cfg.Port), "")
 		} else {
 			add("web page", "problem", fmt.Sprintf("nothing is listening on port %d", cfg.Port), "daybook init   # or run `daybook serve` yourself")
 		}

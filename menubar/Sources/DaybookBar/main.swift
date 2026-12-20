@@ -29,6 +29,9 @@ enum Daybook {
 
     static var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
+    /// Where the page opens in the browser: a name instead of a number.
+    static var pageURL: URL { URL(string: port == 80 ? "http://daybook.localhost" : "http://daybook.localhost:\(port)")! }
+
     /// The command-line tool: the copy inside the app bundle, else the one on disk.
     static var binary: URL? {
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("daybook"),
@@ -348,7 +351,7 @@ final class Model: ObservableObject {
     }
 
     func openPage() {
-        NSWorkspace.shared.open(Daybook.baseURL)
+        NSWorkspace.shared.open(Daybook.pageURL)
     }
 }
 

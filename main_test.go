@@ -1009,3 +1009,28 @@ func TestStreamSteps(t *testing.T) {
 		t.Fatalf("%v %+v seen=%d", err, r, seen)
 	}
 }
+
+func TestLocalNames(t *testing.T) {
+	for host, want := range map[string]bool{"localhost": true, "daybook.localhost": true, "DayBook.LocalHost": true,
+		"127.0.0.1": true, "localhost.evil.com": false, "evillocalhost": false, "daybook.local": false} {
+		if isLocalHost(host) != want {
+			t.Errorf("isLocalHost(%q) != %v", host, want)
+		}
+	}
+	if pageURL(7788) != "http://daybook.localhost:7788" || pageURL(80) != "http://daybook.localhost" {
+		t.Fatal(pageURL(7788), pageURL(80))
+	}
+	if a := lanAddresses(7788); a[0] != "http://daybook.local:7788" {
+		t.Fatal(a)
+	}
+	srv := newServer(7788)
+	for host, want := range map[string]int{"daybook.localhost:7788": 200, "evil.example:7788": 401} {
+		req := httptest.NewRequest("GET", "/api/days", nil)
+		req.Host, req.RemoteAddr = host, "127.0.0.1:50000"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d", host, rec.Code, want)
+		}
+	}
+}

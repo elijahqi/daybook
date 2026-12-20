@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/okxiaochen/daybook/main/install.sh 
 That puts `Daybook.app` in `/Applications`, links `daybook` into
 `~/.local/bin`, registers the daily run and the web page with launchd, and
 installs a Claude Code skill so agents know the tool. Reports are then at
-<http://localhost:7788>, and the menu bar has a place to jot notes and to-dos.
+<http://daybook.localhost:7788>, and the menu bar has a place to jot notes and to-dos.
 Add `-s -- --cli` after `sh` for the command-line tool without the app.
 
 Or download `Daybook-<version>-macOS.zip` from the releases page, move the app
