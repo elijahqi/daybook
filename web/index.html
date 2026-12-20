@@ -9,11 +9,15 @@
     --bg: #fbfaf8; --panel: #f3f1ed; --line: #e3dfd8; --text: #24221f; --dim: #7a756c;
     --accent: #2f6f5e; --accent-soft: #e2efea; --warn: #b4541f; --warn-soft: #fbeadf;
   }
-  :root { color-scheme: light; }
+  :root { color-scheme: light;
+    /* Chart series, in a fixed order validated for colour-blind separation on
+       both page backgrounds. Numbers are always also written out. */
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s-other: #a8a29a; }
   /* data-dark is set by the script below from the appearance setting, so a
      theme styles dark mode with :root[data-dark] whatever the system says. */
   :root[data-dark] {
     color-scheme: dark;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s-other: #6f6a63;
     --bg: #1b1a18; --panel: #232220; --line: #35332f; --text: #e9e5de; --dim: #98928a;
     --accent: #7fc4ae; --accent-soft: #24362f; --warn: #e8a070; --warn-soft: #3a2a1f;
   }
@@ -48,6 +52,44 @@
   .effort-line { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 12px; color: var(--dim); }
   .effort-line span:first-child { color: var(--text); font-weight: 600; }
   .effort-line .untimed { font-style: italic; }
+  nav.days .analysis-entry { margin-bottom: 6px; border: 1px solid var(--line); }
+  .segs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 18px; }
+  .segs .seg { border: 1px solid var(--line); background: var(--bg); color: var(--dim); font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; cursor: pointer; }
+  .segs .seg.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+  .segs select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .tile { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .tile span { display: block; font-size: 12px; color: var(--dim); }
+  .tile b { display: flex; align-items: center; gap: 6px; font-size: 22px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile small { color: var(--dim); font-size: 12px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 16px 0 0; font-size: 12px; color: var(--dim); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .share .row { display: grid; grid-template-columns: 10em 1fr 7.5em; gap: 12px; align-items: center; padding: 5px 0; font-size: 14px; }
+  .share .name { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .share .name:hover { color: var(--accent); }
+  .share .track { height: 10px; }
+  .share .track i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+  .share .val, .quarters .val { color: var(--dim); font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .ax { fill: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .xhair { stroke: var(--dim); stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .dot { stroke: var(--bg); stroke-width: 2; }
+  .quarters .qrow { display: grid; grid-template-columns: 6em 1fr 11em; gap: 12px; align-items: center; padding: 5px 6px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+  .quarters .qrow:hover, .quarters .qrow.on { background: var(--panel); }
+  .quarters .stack { display: flex; gap: 2px; height: 14px; }
+  .quarters .stack i:first-child { border-radius: 4px 0 0 4px; }
+  .quarters .stack i:last-child { border-radius: 0 4px 4px 0; }
+  .quarters .val { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+  details.tbl { margin: 26px 0 40px; font-size: 13px; }
+  details.tbl summary { cursor: pointer; color: var(--dim); }
+  details.tbl th { text-align: left; color: var(--dim); font-weight: 500; }
+  #viz-tip { position: fixed; z-index: 30; pointer-events: none; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.14); font-size: 12px; line-height: 1.5; min-width: 140px; }
+  #viz-tip[hidden] { display: none; }
+  #viz-tip .tt { display: flex; align-items: center; gap: 6px; }
+  #viz-tip .tt span { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
   a.hit { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
   a.hit:hover .hit-head b { color: var(--accent); }
   .hit-line { color: var(--dim); font-size: 14px; margin-top: 4px; }
@@ -253,6 +295,12 @@ const EN = {
   '补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。': 'Write a duration in a note ("design review 1h", "research 40 min") and it is counted.',
   '投入约 {0}': '~{0} in all', '{0} 条补充未计时': '{0} notes untimed',
   '搜索所有日报…': 'Search all reports…', '搜索': 'Search', '{0} 天提到"{1}"': '{0} days mention "{1}"', '{0} 处': '{0} matches', '没有日报提到"{0}"。': 'No report mentions "{0}".',
+ '分析': 'Analysis', '精力分配': 'Where the time went', '正在统计…': 'Adding it up…', '还没有可统计的活动。': 'No activity to add up yet.',
+  '今年': 'This year', '全部': 'All time', '本季度': 'This quarter', '上季度': 'Last quarter', '选择季度…': 'Pick a quarter…',
+  '{0}投入在项目上': '{0}, on projects', '有活动的天数': 'Active days', '重心': 'Main focus', '项目之外': 'Outside projects', '会议 {0} · 补充 {1}': 'meetings {0} · notes {1}',
+  '每周投入': 'Time per week', '每月投入': 'Time per month', '{0}没有统计到活动。': 'No activity in {0}.', '各季度的重心': 'Focus by quarter',
+  '查看表格': 'Show as a table', '项目': 'Project', '时间': 'Time', '占比': 'Share', '天数': 'Days', '对话': 'Prompts', '提交': 'Commits',
+  '其他项目': 'Other projects', '{0} 这一周': 'Week of {0}',
   '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
   '帮我做一个新主题：': 'Make me a new theme: ', '删除主题「{0}」？': 'Delete the theme "{0}"?',
@@ -557,6 +605,181 @@ $('#days').addEventListener('mouseover', e => {
 $('#days').addEventListener('mouseleave', () => { clearTimeout(briefTimer); $('#brief').hidden = true; });
 $('#days').addEventListener('scroll', () => { $('#brief').hidden = true; });
 
+// ---- analysis: where the time went, across projects ----
+// Colours follow the project, never its rank in the period shown: the seven
+// projects with the most time overall get the seven slots, in that order, and
+// keep them whatever the filter; the rest fold into "other".
+const SLOTS = 7;
+let vizTip;
+function tip(html, x, y) {
+  vizTip = vizTip || Object.assign(document.body.appendChild(document.createElement('div')), { id: 'viz-tip' });
+  if (!html) { vizTip.hidden = true; return; }
+  vizTip.innerHTML = html; vizTip.hidden = false;
+  const w = vizTip.offsetWidth, h = vizTip.offsetHeight;
+  vizTip.style.left = Math.min(x + 14, innerWidth - w - 8) + 'px';
+  vizTip.style.top = Math.min(y + 14, innerHeight - h - 8) + 'px';
+}
+const hrs = m => (m / 60 >= 10 ? Math.round(m / 60) : Math.round(m / 6) / 10) + 'h';
+const quarterKey = ds => ds.slice(0, 4) + '-Q' + (Math.floor((+ds.slice(5, 7) - 1) / 3) + 1);
+const mondayOf = ds => { const d = new Date(ds + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+
+function analysisPeriods(days) {
+  const today = state.today, thisQ = quarterKey(today);
+  const [y, q] = [+thisQ.slice(0, 4), +thisQ.slice(-1)];
+  const lastQ = q === 1 ? `${y - 1}-Q4` : `${y}-Q${q - 1}`;
+  const quarters = [...new Set(days.map(d => quarterKey(d.date)))].sort().reverse();
+  return { thisQ, lastQ, quarters };
+}
+
+function periodRange(p) {
+  if (p === 'all') return ['0000', '9999'];
+  if (p === 'year') return [state.today.slice(0, 4) + '-01-01', state.today.slice(0, 4) + '-12-31'];
+  const y = p.slice(0, 4), q = +p.slice(-1);
+  const end = new Date(+y, q * 3, 0);
+  return [`${y}-${String(q * 3 - 2).padStart(2, '0')}-01`, `${y}-${String(q * 3).padStart(2, '0')}-${end.getDate()}`];
+}
+
+async function openAnalysis(period) {
+  if (!leaving()) return;
+  state.page = 'analysis'; clearNav();
+  if (state.side !== 'projects') await $('#tab-projects').onclick(); else renderSide();
+  go('/analysis' + (period ? '?p=' + encodeURIComponent(period) : ''));
+  if (!state.analysisDays) {
+    $('#view').innerHTML = `<div class="empty"><p>${L('正在统计…')}</p></div>`;
+    state.analysisDays = (await api('GET', '/api/analysis')).days;
+  }
+  renderAnalysis(period || 'q:' + analysisPeriods(state.analysisDays).thisQ);
+}
+
+function renderAnalysis(period) {
+  state.analysisPeriod = period;
+  tip('');
+  const all = state.analysisDays, v = $('#view');
+  if (!all.length) { v.innerHTML = `<header class="day"><h1>${L('分析')}</h1></header><div class="empty"><p>${L('还没有可统计的活动。')}</p></div>`; return; }
+  const { thisQ, lastQ, quarters } = analysisPeriods(all);
+
+  // Fixed colours, from the whole history.
+  const overall = {};
+  all.forEach(d => Object.entries(d.projects).forEach(([p, m]) => overall[p] = (overall[p] || 0) + m));
+  const ranked = Object.keys(overall).sort((a, b) => overall[b] - overall[a]);
+  const slotOf = p => { const i = ranked.indexOf(p); return i >= 0 && i < SLOTS ? i + 1 : 0; };
+  const colour = p => slotOf(p) ? `var(--s${slotOf(p)})` : 'var(--s-other)';
+  const group = p => slotOf(p) ? p : L('其他项目');
+
+  const key = period.startsWith('q:') ? period.slice(2) : period;
+  const [from, to] = periodRange(key);
+  const days = all.filter(d => d.date >= from && d.date <= to);
+  const sum = {}, active = {}, prompts = {}, commits = {};
+  let meetings = 0, notes = 0;
+  days.forEach(d => {
+    Object.entries(d.projects).forEach(([p, m]) => { sum[p] = (sum[p] || 0) + m; active[p] = (active[p] || 0) + 1; });
+    Object.entries(d.prompts || {}).forEach(([p, n]) => prompts[p] = (prompts[p] || 0) + n);
+    Object.entries(d.commits || {}).forEach(([p, n]) => commits[p] = (commits[p] || 0) + n);
+    meetings += d.meetings || 0; notes += d.notes || 0;
+  });
+  const total = Object.values(sum).reduce((a, b) => a + b, 0);
+  const order = Object.keys(sum).sort((a, b) => sum[b] - sum[a]);
+  const label = { year: L('今年'), all: L('全部') }[key] || (key === thisQ ? L('本季度') : key === lastQ ? L('上季度') : key.replace('-', ' '));
+  const chip = (k, text) => `<button class="seg ${period === k ? 'on' : ''}" data-period="${k}">${text}</button>`;
+
+  // The trend: weeks for a quarter, months for longer.
+  const weekly = key !== 'all' && key !== 'year';
+  const bucketOf = ds => weekly ? mondayOf(ds) : ds.slice(0, 7);
+  const buckets = [...new Set(days.map(d => bucketOf(d.date)))].sort();
+  const series = {};
+  days.forEach(d => Object.entries(d.projects).forEach(([p, m]) => {
+    const g = group(p), b = bucketOf(d.date);
+    (series[g] = series[g] || {})[b] = (series[g][b] || 0) + m;
+  }));
+  const seriesNames = Object.keys(series).sort((a, b) => (slotOf(a) || 99) - (slotOf(b) || 99));
+
+  // Each quarter's split, for the comparison.
+  const byQ = {};
+  all.forEach(d => Object.entries(d.projects).forEach(([p, m]) => {
+    const q = quarterKey(d.date), g = group(p);
+    (byQ[q] = byQ[q] || {})[g] = (byQ[q][g] || 0) + m;
+  }));
+
+  const shown = [...new Set(order.map(group))];
+  v.innerHTML = `<header class="day"><h1>${L('分析')}</h1><span class="meta">${L('按对话和提交的时间估算，会议按日历时长')}</span></header>
+    <div class="segs">${chip('q:' + thisQ, L('本季度'))}${chip('q:' + lastQ, L('上季度'))}${chip('year', L('今年'))}${chip('all', L('全部'))}
+      <select id="period-pick"><option value="">${L('选择季度…')}</option>${quarters.map(q => `<option value="q:${q}" ${period === 'q:' + q ? 'selected' : ''}>${q.replace('-', ' ')}</option>`).join('')}</select></div>
+    ${total ? `
+    <div class="tiles">
+      <div class="tile"><span>${L('{0}投入在项目上', label)}</span><b>${hrs(total)}</b></div>
+      <div class="tile"><span>${L('有活动的天数')}</span><b>${days.length}</b></div>
+      <div class="tile"><span>${L('重心')}</span><b><i class="sw" style="background:${colour(order[0])}"></i>${esc(order[0])}</b><small>${Math.round(100 * sum[order[0]] / total)}%</small></div>
+      ${meetings + notes ? `<div class="tile"><span>${L('项目之外')}</span><b>${hrs(meetings + notes)}</b><small>${L('会议 {0} · 补充 {1}', hrs(meetings), hrs(notes))}</small></div>` : ''}
+    </div>
+    <div class="legend">${shown.map(g => `<span><i class="sw" style="background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>${esc(g)}</span>`).join('')}</div>
+
+    <h2 class="sec">${L('精力分配')}</h2>
+    <div class="share">${order.map(p => `<div class="row" data-tip="${esc(`<b>${esc(p)}</b><br>${hrs(sum[p])} · ${Math.round(100 * sum[p] / total)}%<br>${L('{0} 天', active[p])} · ${L('{0} 次对话', prompts[p] || 0)} · ${L('{0} 次提交', commits[p] || 0)}`)}">
+      <a class="name" href="/project/${encodeURIComponent(p)}" data-plink="${esc(p)}">${esc(p)}</a>
+      <span class="track"><i style="width:${(100 * sum[p] / sum[order[0]]).toFixed(1)}%;background:${colour(p)}"></i></span>
+      <span class="val">${hrs(sum[p])} · ${Math.round(100 * sum[p] / total)}%</span></div>`).join('')}</div>
+
+    <h2 class="sec">${weekly ? L('每周投入') : L('每月投入')}</h2>
+    <div class="chart" id="trend"></div>
+    ` : `<div class="empty"><p>${L('{0}没有统计到活动。', label)}</p></div>`}
+
+    ${Object.keys(byQ).length > 1 ? `<h2 class="sec">${L('各季度的重心')}</h2>
+    <div class="quarters">${Object.keys(byQ).sort().reverse().map(q => {
+      const parts = byQ[q], qt = Object.values(parts).reduce((a, b) => a + b, 0);
+      const ord = Object.keys(parts).sort((a, b) => parts[b] - parts[a]);
+      return `<div class="qrow ${period === 'q:' + q ? 'on' : ''}" data-period="q:${q}"><span class="qn">${q.replace('-', ' ')}</span>
+        <span class="stack">${ord.map(g => `<i data-tip="${esc(`<b>${esc(g)}</b> · ${q.replace('-', ' ')}<br>${hrs(parts[g])} · ${Math.round(100 * parts[g] / qt)}%`)}" style="flex:${parts[g]};background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>`).join('')}</span>
+        <span class="val">${esc(ord[0])} ${Math.round(100 * parts[ord[0]] / qt)}%</span></div>`;
+    }).join('')}</div>` : ''}
+
+    ${total ? `<details class="tbl"><summary>${L('查看表格')}</summary><table>
+      <tr><th>${L('项目')}</th><th>${L('时间')}</th><th>${L('占比')}</th><th>${L('天数')}</th><th>${L('对话')}</th><th>${L('提交')}</th></tr>
+      ${order.map(p => `<tr><td>${esc(p)}</td><td>${hrs(sum[p])}</td><td>${Math.round(100 * sum[p] / total)}%</td><td>${active[p]}</td><td>${prompts[p] || 0}</td><td>${commits[p] || 0}</td></tr>`).join('')}
+    </table></details>` : ''}`;
+
+  if (total) drawTrend($('#trend'), buckets, seriesNames, series, g => slotOf(g) ? colour(g) : 'var(--s-other)', weekly);
+}
+
+function drawTrend(el, buckets, names, series, colourOf, weekly) {
+  const W = el.clientWidth || 700, H = 220, pad = { l: 40, r: 12, t: 10, b: 26 };
+  const max = Math.max(1, ...names.flatMap(n => buckets.map(b => series[n][b] || 0)));
+  const step = [1, 2, 5, 10, 20, 50, 100].map(h => h * 60).find(s => max / s <= 4) || 6000;
+  const top = Math.ceil(max / step) * step;
+  const x = i => pad.l + (buckets.length < 2 ? (W - pad.l - pad.r) / 2 : i * (W - pad.l - pad.r) / (buckets.length - 1));
+  const y = m => pad.t + (H - pad.t - pad.b) * (1 - m / top);
+  const lbl = b => weekly ? b.slice(5).replace('-', '/') : (LANG === 'zh' ? `${+b.slice(5)}月` : MONTHS_EN[+b.slice(5) - 1]);
+  const every = Math.ceil(buckets.length / 8);
+  let svg = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(L('每周投入'))}">`;
+  for (let m = 0; m <= top; m += step) svg += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(m)}" y2="${y(m)}"/><text class="ax" x="${pad.l - 6}" y="${y(m) + 4}" text-anchor="end">${m / 60}h</text>`;
+  buckets.forEach((b, i) => { if (i % every === 0) svg += `<text class="ax" x="${x(i)}" y="${H - 6}" text-anchor="middle">${lbl(b)}</text>`; });
+  names.forEach(n => {
+    const pts = buckets.map((b, i) => `${x(i).toFixed(1)},${y(series[n][b] || 0).toFixed(1)}`).join(' ');
+    svg += `<polyline class="ln" points="${pts}" style="stroke:${colourOf(n)}"/>`;
+  });
+  svg += `<line id="xhair" class="xhair" y1="${pad.t}" y2="${H - pad.b}" visibility="hidden"/><g id="dots"></g>`;
+  svg += `<rect x="${pad.l}" y="0" width="${W - pad.l - pad.r}" height="${H}" fill="transparent" id="hit"/></svg>`;
+  el.innerHTML = svg;
+  const hit = el.querySelector('#hit'), xh = el.querySelector('#xhair'), dots = el.querySelector('#dots');
+  hit.addEventListener('mousemove', e => {
+    const r = hit.getBoundingClientRect();
+    const i = Math.max(0, Math.min(buckets.length - 1, Math.round((e.clientX - r.left) / ((W - pad.l - pad.r) / Math.max(1, buckets.length - 1)))));
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.setAttribute('visibility', 'visible');
+    const vals = names.map(n => [n, series[n][buckets[i]] || 0]).sort((a, b) => b[1] - a[1]);
+    dots.innerHTML = vals.map(([n, m]) => `<circle cx="${x(i)}" cy="${y(m)}" r="4" style="fill:${colourOf(n)}" class="dot"/>`).join('');
+    tip(`<b>${weekly ? L('{0} 这一周', buckets[i].slice(5).replace('-', '/')) : lbl(buckets[i])}</b>` +
+      vals.map(([n, m]) => `<div class="tt"><i class="sw" style="background:${colourOf(n)}"></i>${esc(n)}<span>${hrs(m)}</span></div>`).join(''), e.clientX, e.clientY);
+  });
+  hit.addEventListener('mouseleave', () => { xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; tip(''); });
+}
+
+$('#view').addEventListener('mousemove', e => {
+  const t = e.target.closest('[data-tip]');
+  if (t) tip(t.dataset.tip, e.clientX, e.clientY); else if (!e.target.closest('#hit')) tip('');
+});
+$('#view').addEventListener('mouseleave', () => tip(''));
+$('#view').addEventListener('change', e => { if (e.target.id === 'period-pick' && e.target.value) openAnalysis(e.target.value); });
+addEventListener('resize', () => { if (state.page === 'analysis') renderAnalysis(state.analysisPeriod); });
+
 // ---- the list of days ----
 // Grouped so it stays short as reports pile up: the current year by month,
 // earlier years by year then month; inside a month, by ISO week. The current
@@ -618,10 +841,11 @@ function renderSide() {
          <span>${p.name}</span><span class="wd">${kind[p.kind]}</span>
        </button>`).join('') : `<div class="side-empty">${L('还没有可总结的内容。先有日报，才能写总结。')}</div>`;
   } else {
-    $('#days').innerHTML = state.projects.length ? state.projects.map(p =>
+    $('#days').innerHTML = `<button data-analysis class="analysis-entry ${state.page === 'analysis' ? 'on' : ''}"><span>${L('分析')}</span><span class="wd">${L('精力分配')}</span></button>` +
+      (state.projects.length ? state.projects.map(p =>
       `<button data-project="${esc(p.name)}" class="${state.page === 'project' && state.project && state.project.name === p.name ? 'on' : ''}">
          <span class="pname">${esc(p.name)}</span><span class="wd">${p.last.slice(5)}</span>
-       </button>`).join('') : `<div class="side-empty">${L('还没有项目。生成第一篇日报后会出现在这里。')}</div>`;
+       </button>`).join('') : `<div class="side-empty">${L('还没有项目。生成第一篇日报后会出现在这里。')}</div>`);
   }
 }
 $('#days').addEventListener('click', e => {
@@ -635,6 +859,7 @@ $('#days').addEventListener('click', e => {
   if (b.dataset.date) openDay(b.dataset.date);
   else if (b.dataset.project) openProject(b.dataset.project);
   else if (b.dataset.period) openSummary(b.dataset.period);
+  else if ('analysis' in b.dataset) openAnalysis();
 });
 $('#tab-summaries').onclick = async () => {
   state.side = 'summaries';
@@ -706,6 +931,7 @@ async function route() {
       const q = new URLSearchParams(location.search).get('q');
       $('#search').value = q; await openSearch(q);
     }
+    else if (p === '/analysis') await openAnalysis(new URLSearchParams(location.search).get('p') || '');
     else if (p === '/status' || h === '#status') await openStatus();
     else if (p === '/settings' || h === '#settings') await openConfig();
     else { await $('#tab-days').onclick(); await openDay(state.today); }
@@ -881,6 +1107,8 @@ function renderProject() {
 }
 
 $('#view').addEventListener('click', async e => {
+  const per = e.target.closest('.segs [data-period], .qrow[data-period]');
+  if (per) return openAnalysis(per.dataset.period);
   const hit = e.target.closest('[data-hit]');
   if (hit && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();

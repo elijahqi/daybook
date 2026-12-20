@@ -93,7 +93,7 @@ func newServer(port int) http.Handler {
 	}
 	// Every page address serves the same page, which then opens what the
 	// address names; see route() in index.html.
-	for _, p := range []string{"GET /{$}", "GET /day/{date}", "GET /project/{name...}", "GET /review/{period}", "GET /status", "GET /settings"} {
+	for _, p := range []string{"GET /{$}", "GET /day/{date}", "GET /project/{name...}", "GET /review/{period}", "GET /status", "GET /settings", "GET /search", "GET /analysis"} {
 		mux.HandleFunc(p, page)
 	}
 

@@ -276,7 +276,113 @@ func effortRoutes(mux *http.ServeMux) {
 		}
 		sendJSON(w, 200, dayBrief(loadConfig(), date))
 	})
+	mux.HandleFunc("GET /api/analysis", func(w http.ResponseWriter, r *http.Request) {
+		sendJSON(w, 200, map[string]any{"days": effortHistory(loadConfig(), "", "")})
+	})
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, 200, map[string]any{"hits": searchReports(r.URL.Query().Get("q"), 100)})
 	})
+}
+
+// ---- across days ----
+
+// EffortDay is one day of the analysis: minutes per project, and the time
+// that belongs to no project.
+type EffortDay struct {
+	Date     string         `json:"date"`
+	Projects map[string]int `json:"projects"`
+	Prompts  map[string]int `json:"prompts"`
+	Commits  map[string]int `json:"commits"`
+	Meetings int            `json:"meetings,omitempty"`
+	Notes    int            `json:"notes,omitempty"`
+}
+
+// effortHistory is every day with material, oldest first. Projects on other
+// machines count under the project's own name: the question is where the
+// time went, not on which computer.
+func effortHistory(cfg Config, from, to string) []EffortDay {
+	days := listDays()
+	sort.Strings(days)
+	out := []EffortDay{}
+	for _, date := range days {
+		if (from != "" && date < from) || (to != "" && date > to) {
+			continue
+		}
+		e := dayEffort(cfg, date)
+		d := EffortDay{Date: date, Projects: map[string]int{}, Prompts: map[string]int{}, Commits: map[string]int{}}
+		for _, p := range e.Projects {
+			switch p.Kind {
+			case "meetings":
+				d.Meetings += p.Minutes
+			case "notes":
+				d.Notes += p.Minutes
+			default:
+				d.Projects[p.Project] += p.Minutes
+				d.Prompts[p.Project] += p.Prompts
+				d.Commits[p.Project] += p.Commits
+			}
+		}
+		if len(d.Projects)+d.Meetings+d.Notes > 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func statsCommand() *Cmd {
+	return &Cmd{
+		Path:    []string{"stats"},
+		Summary: "Time per project over a period, from the same estimate the reports show.",
+		Discussion: "Time is estimated from when prompts and commits happened (gaps over half an hour count as ten minutes); " +
+			"meetings come from the calendar and notes count when they state a duration. --json gives every day.",
+		Opts: []Opt{
+			{Name: "from", Value: "date", Summary: "First day, YYYY-MM-DD. Default: the start of this quarter."},
+			{Name: "to", Value: "date", Summary: "Last day. Default: today."},
+		},
+		Examples: []string{"daybook stats", "daybook stats --from 2026-10-01 --to 2026-12-31 --json"},
+		Run: func(c *Ctx) (any, string, error) {
+			now := time.Now()
+			from, to := c.Str("from"), c.Str("to")
+			if from == "" {
+				q := (int(now.Month()) - 1) / 3
+				from = time.Date(now.Year(), time.Month(q*3+1), 1, 0, 0, 0, 0, time.Local).Format(dateFmt)
+			}
+			if to == "" {
+				to = now.Format(dateFmt)
+			}
+			for _, d := range []string{from, to} {
+				if _, err := time.Parse(dateFmt, d); err != nil {
+					return nil, "", usageErr("", "dates are YYYY-MM-DD, not %q.", d)
+				}
+			}
+			days := effortHistory(loadConfig(), from, to)
+			total := map[string]int{}
+			active := map[string]int{}
+			meetings, notes, all := 0, 0, 0
+			for _, d := range days {
+				for p, m := range d.Projects {
+					total[p] += m
+					active[p]++
+					all += m
+				}
+				meetings += d.Meetings
+				notes += d.Notes
+			}
+			names := make([]string, 0, len(total))
+			for p := range total {
+				names = append(names, p)
+			}
+			sort.Slice(names, func(i, j int) bool { return total[names[i]] > total[names[j]] })
+			var b strings.Builder
+			fmt.Fprintf(&b, "%s → %s: %s on projects over %d days", from, to, fmtMinutes(all), len(days))
+			if meetings+notes > 0 {
+				fmt.Fprintf(&b, ", plus %s in meetings and %s from notes", fmtMinutes(meetings), fmtMinutes(notes))
+			}
+			b.WriteString("\n\n")
+			for _, p := range names {
+				fmt.Fprintf(&b, "%-28s %8s  %3.0f%%  %d days\n", p, fmtMinutes(total[p]), 100*float64(total[p])/float64(max(all, 1)), active[p])
+			}
+			return map[string]any{"ok": true, "from": from, "to": to, "days": days}, b.String(), nil
+		},
+	}
 }
