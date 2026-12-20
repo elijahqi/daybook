@@ -477,6 +477,7 @@ func newServer(port int) http.Handler {
 }
 
 func cmdServe(c *Ctx) (any, string, error) {
+	migrateTheme()
 	cfg := loadConfig()
 	port := cfg.Port
 	if v := c.Str("port"); v != "" {

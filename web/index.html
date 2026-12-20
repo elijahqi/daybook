@@ -134,6 +134,17 @@
   nav.days button.k-quarter { padding-left: 20px; }
   nav.days button.k-month { padding-left: 30px; font-size: 13px; }
   select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  .themes { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 8px; }
+  .theme { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; padding: 8px 2px; border: 0; border-radius: 10px; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
+  .theme:hover { background: var(--panel); color: var(--text); }
+  .theme.on { color: var(--text); font-weight: 600; }
+  .theme .swatch { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); }
+  .theme.on .swatch { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .theme .swatch.plus { display: flex; align-items: center; justify-content: center; font-size: 20px; color: var(--dim); border-style: dashed; }
+  .theme .tname { max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .theme .rm { position: absolute; top: 2px; right: 6px; width: 18px; height: 18px; line-height: 16px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); color: var(--dim); font-size: 12px; display: none; }
+  .theme:hover .rm { display: block; }
+  .theme .rm:hover { color: var(--warn); }
   td.act { width: 1%; white-space: nowrap; text-align: right; }
   #update-banner { margin: 0 8px 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
   #update-banner[hidden] { display: none; }
@@ -207,8 +218,9 @@ const EN = {
   '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '项目主页': 'Project page', '更新记录': 'Release notes',
-  '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '恢复默认外观': 'Restore the default look',
-  '想换配色或字体？直接跟右下角的 AI 助手说，比如"换成暖色调"。': 'Want other colours or fonts? Tell the assistant in the corner, for example "make it warmer".',
+  '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
+  '帮我做一个新主题：': 'Make me a new theme: ', '删除主题「{0}」？': 'Delete the theme "{0}"?',
+  '点一下就切换。想要别的配色或字体，点"新主题"，或直接跟右下角的 AI 助手说，比如"做一个薄荷绿的主题"。': 'Click one to switch. For other colours or fonts, click "New theme" or tell the assistant in the corner, for example "make a mint green theme".',
   '界面语言': 'Interface language', '跟随系统': 'Follow the system',
   '网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。': 'Language of this page and the menu bar. The language reports are written in is a separate setting (language) and follows the language you write in.',
   '日期': 'Days', '项目': 'Projects', '总结': 'Reviews',
@@ -436,6 +448,18 @@ function clearNav() { $('#nav-status').classList.remove('on'); $('#nav-config').
 
 // Swaps the theme stylesheet in place, so a new theme shows without a reload.
 function reloadTheme() { $('link[href^="/theme.css"]').href = '/theme.css?' + Date.now(); }
+
+// One theme in the settings list: a round swatch of its background and
+// accent in the current mode, and its name.
+const safeColour = c => /^[#a-zA-Z0-9(),.%\s-]{1,40}$/.test(c || '') ? c : 'transparent';
+const themeChip = active => t => {
+  const s = document.documentElement.hasAttribute('data-dark') ? t.dark : t.light;
+  const name = LANG === 'zh' && t.nameZh ? t.nameZh : t.name;
+  return `<button class="theme ${t.id === active ? 'on' : ''}" data-act="theme-use" data-id="${esc(t.id)}" title="${esc(name)}">
+    <span class="swatch" style="background:${safeColour(s.accent)};box-shadow:inset 0 0 0 7px ${safeColour(s.bg)}"></span>
+    <span class="tname">${esc(name)}</span>
+    ${t.builtin ? '' : `<span class="rm" data-act="theme-rm" data-id="${esc(t.id)}" data-name="${esc(name)}" title="${L('删除')}">×</span>`}</button>`;
+};
 
 // ---- addresses ----
 // Every page has its own path, so a reload, a bookmark or the back button
@@ -680,10 +704,21 @@ $('#view').addEventListener('click', async e => {
         await api('PUT', '/api/config', { key: 'disabled_sources', value: t.dataset.src, op: t.dataset.act === 'source-off' ? 'add' : 'rm' });
       } catch (err) { toast(L('失败：') + err.message); return; }
       return openStatus();
-    case 'theme-reset':
-      await api('PUT', '/api/theme', { css: '' });
+    case 'theme-use':
+      try { await api('PUT', '/api/themes/active', { id: t.dataset.id }); } catch (err) { toast(L('失败：') + err.message); return; }
       reloadTheme();
       return openConfig();
+    case 'theme-rm':
+      e.stopPropagation();
+      if (!confirm(L('删除主题「{0}」？', t.dataset.name))) return;
+      try { await api('DELETE', '/api/themes/' + encodeURIComponent(t.dataset.id)); } catch (err) { toast(L('失败：') + err.message); return; }
+      reloadTheme();
+      return openConfig();
+    case 'theme-new':
+      $('#chat-open').click();
+      $('#chat-input').value = L('帮我做一个新主题：');
+      $('#chat-input').focus();
+      return;
     case 'update-check': await loadUpdate(true); return openConfig();
     case 'update-install': return installUpdate();
     case 'save-instructions':
@@ -743,7 +778,7 @@ async function openConfig() {
   if (!leaving()) return;
   state.page = 'config'; renderSide(); go('/settings');
   $('#nav-config').classList.add('on'); $('#nav-status').classList.remove('on');
-  const [c, ins, th] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/theme')]);
+  const [c, ins, th] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/themes')]);
   const u = state.update || { available: false };
   const ui = (c.settings.find(k => k.key === 'ui_language') || {}).value || 'auto';
   c.settings = c.settings.filter(k => k.key !== 'ui_language' && k.key !== 'appearance');
@@ -769,8 +804,9 @@ async function openConfig() {
       <option value="light" ${th.appearance === 'light' ? 'selected' : ''}>${L('浅色')}</option>
       <option value="dark" ${th.appearance === 'dark' ? 'selected' : ''}>${L('深色')}</option>
     </select>
-    <p class="help" style="margin-top:10px">${L('想换配色或字体？直接跟右下角的 AI 助手说，比如"换成暖色调"。')}
-      ${th.css.trim() ? `<button class="btn small" data-act="theme-reset">${L('恢复默认外观')}</button>` : ''}</p>
+    <div class="themes">${th.themes.map(themeChip(th.active)).join('')}
+      <button class="theme" data-act="theme-new" title="${L('跟 AI 助手描述你想要的样子')}"><span class="swatch plus">+</span><span class="tname">${L('新主题')}</span></button></div>
+    <p class="help">${L('点一下就切换。想要别的配色或字体，点"新主题"，或直接跟右下角的 AI 助手说，比如"做一个薄荷绿的主题"。')}</p>
     <h2 class="sec">${L('日报要求')}</h2>
     <p class="help">${L('用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。')}</p>
     <textarea id="instructions" rows="7" style="font-family:inherit" placeholder="${L('例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。')}">${esc(ins.instructions)}</textarea>
@@ -784,7 +820,7 @@ async function openConfig() {
 }
 $('#view').addEventListener('change', async e => {
   if (e.target.id === 'appearance') {
-    try { await api('PUT', '/api/config', { key: 'appearance', value: e.target.value }); applyAppearance(e.target.value); }
+    try { await api('PUT', '/api/config', { key: 'appearance', value: e.target.value }); applyAppearance(e.target.value); openConfig(); }
     catch (err) { toast(L('失败：') + err.message); }
     return;
   }

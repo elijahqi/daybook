@@ -672,12 +672,36 @@ func TestTheme(t *testing.T) {
 	if err := configSet(&cfg, "appearance", "purple", "set"); err == nil {
 		t.Fatal("an unknown appearance was accepted")
 	}
-	must(saveTheme(":root { --accent: red; }"))
-	if !strings.Contains(readTheme(), "--accent: red") {
-		t.Fatal("theme not saved")
+	if len(listThemes()) != len(builtinThemes) || activeTheme(cfg).ID != defaultTheme {
+		t.Fatal("a fresh home should have only the built-in themes, with the default in use")
 	}
-	must(saveTheme("  "))
-	if _, err := os.Stat(themePath()); !os.IsNotExist(err) {
-		t.Fatal("an empty theme should remove the file")
+	id, err := saveUserTheme("", "Mint Leaf", ":root { --bg: #fff; --accent: #2e8b57; } :root[data-dark] { --bg: #000; --accent: #6fd39a; }")
+	must(err)
+	if id != "mint-leaf" {
+		t.Fatalf("id %q", id)
+	}
+	must(useTheme(id))
+	got := activeTheme(loadConfig())
+	if got.Name != "Mint Leaf" || got.Light.Accent != "#2e8b57" || got.Dark.Accent != "#6fd39a" || got.Dark.Bg != "#000" {
+		t.Fatalf("theme read back as %+v", got)
+	}
+	if _, err := saveUserTheme("ocean", "x", ":root{}"); err == nil {
+		t.Fatal("a built-in theme was replaced")
+	}
+	if id2, err := saveUserTheme("", "薄荷", ":root { --accent: #2e8b57; }"); err != nil || id2 != "theme-1" {
+		t.Fatalf("non-latin name gave %q, %v", id2, err)
+	}
+	must(removeTheme(id))
+	if activeTheme(loadConfig()).ID != defaultTheme {
+		t.Fatal("removing the theme in use should go back to the default")
+	}
+	if err := removeTheme("teal"); err == nil {
+		t.Fatal("a built-in theme was removed")
+	}
+	// The single theme file of 0.1.2 becomes a theme of the user's.
+	must(writeFile(filepath.Join(homeDir(), "theme.css"), []byte(":root { --accent: red; }")))
+	migrateTheme()
+	if got := activeTheme(loadConfig()); got.ID != "custom" || got.Light.Accent != "red" {
+		t.Fatalf("migrated to %+v", got)
 	}
 }
