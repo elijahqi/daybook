@@ -79,6 +79,11 @@ func launchDir() (string, bool) {
 		return v, false
 	}
 	h, _ := os.UserHomeDir()
+	// A Daybook home other than the default is a test or a second copy: it
+	// must never replace the real jobs, which would stop the real server.
+	if v := os.Getenv("DAYBOOK_HOME"); v != "" && filepath.Clean(v) != filepath.Join(h, ".daybook") {
+		return filepath.Join(v, "launchagents"), false
+	}
 	return filepath.Join(h, "Library", "LaunchAgents"), true
 }
 

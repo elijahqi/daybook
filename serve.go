@@ -16,6 +16,9 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
+//go:embed web/favicon.png
+var faviconPNG []byte
+
 // The page is served on localhost only. Two things keep other web pages in
 // the same browser from using it: the Host header must name localhost (so a
 // rebound DNS name is refused), and every write must carry a custom header,

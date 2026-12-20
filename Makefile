@@ -42,6 +42,7 @@ app: dist
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp menubar/.build/apple/Products/Release/DaybookBar $(APP)/Contents/MacOS/Daybook
 	cp menubar/Info.plist $(APP)/Contents/Info.plist
+	cp menubar/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" $(APP)/Contents/Info.plist
 	lipo -create -output $(APP)/Contents/Resources/daybook $(OUT)/daybook-darwin-arm64 $(OUT)/daybook-darwin-amd64
 	cp $(OUT)/daybook-linux-amd64 $(OUT)/daybook-linux-arm64 $(APP)/Contents/Resources/
