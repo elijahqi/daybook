@@ -391,7 +391,11 @@ func buildDay(cfg Config, date string, force, noModel bool) (BuildResult, error)
 	d, _ := time.ParseInLocation(dateFmt, date, time.Local)
 	title := fmt.Sprintf("# %s %s\n\n", date, d.Weekday())
 	write := func(body, action string, edited bool) (BuildResult, error) {
-		if err := writeFile(reportPath(date), []byte(body)); err != nil {
+		by := byAI
+		if !useModel {
+			by = byDaybook
+		}
+		if err := saveTracked(reportPath(date), body, by, action, ""); err != nil {
 			return res, err
 		}
 		name := cfg.SummarizerCmd

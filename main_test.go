@@ -413,7 +413,7 @@ func TestProjectTimelineComesFromReports(t *testing.T) {
 		t.Error("a heading the model wrote is not a project")
 	}
 
-	if err := saveRoadmap(cfg, "Cadence", "## Next\n- 日历同步\n"); err != nil {
+	if err := saveRoadmap(cfg, "Cadence", "## Next\n- 日历同步\n", byYou, "edited"); err != nil {
 		t.Fatal(err)
 	}
 	calls := fakeModel(t, &cfg)
@@ -815,5 +815,42 @@ func TestProjectNamesAndScratch(t *testing.T) {
 	}
 	if err := renameProject(cfg, "nope", "x"); err == nil {
 		t.Fatal("renaming an unknown project should fail")
+	}
+}
+
+func TestChangeLog(t *testing.T) {
+	sandbox(t)
+	cfg := loadConfig()
+	path := reportPath("2026-12-16")
+	_ = writeFile(path, []byte("# old, from before the log\n"))
+	if err := saveTracked(path, "# built\n", byAI, "rewritten", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTracked(path, "# built\n", byYou, "edited", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTracked(path, "# fixed by hand\n", byYou, "edited", ""); err != nil {
+		t.Fatal(err)
+	}
+	h := readHistory(path)
+	if len(h) != 3 || h[0].By != byYou || h[1].By != byAI || h[2].Action != "earlier" {
+		t.Fatalf("log should be newest first, with the earlier version kept and no entry for an unchanged save: %+v", h)
+	}
+	doc, err := docPath(cfg, "2026-12-16")
+	if err != nil || doc != path {
+		t.Fatalf("docPath: %v %v", doc, err)
+	}
+	old, err := versionText(path, h[2].Version)
+	if err != nil || old != "# old, from before the log\n" {
+		t.Fatalf("earlier version: %q %v", old, err)
+	}
+	if _, err := versionText(path, "../../config.json"); err == nil {
+		t.Fatal("only logged versions may be read")
+	}
+	if err := saveTracked(path, old, byCLI, "restored", h[2].Version); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); string(raw) != old || readHistory(path)[0].Action != "restored" {
+		t.Fatal("restore did not take")
 	}
 }

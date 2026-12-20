@@ -38,6 +38,7 @@ Every command is non-interactive and takes ` + "`--json`" + `.
 - Month, quarter and year reviews: ` + "`daybook summary build <period>`" + ` with 2026-Q4, 2026, 2026-12 or
   last-quarter / this-year; ` + "`daybook summary show <period>`" + ` to read one.
 - Time per project over a period: ` + "`daybook stats --from <date> --to <date>`" + `.
+- Who changed a report, roadmap or review and when, with every old version: ` + "`daybook history <date|project:<name>|review:<period>>`" + `.
 - Fix a project's name or merge two: ` + "`daybook project rename <name> <new>`" + `; stop counting one: ` + "`daybook project hide <name>`" + `.
 - Find when something happened: ` + "`daybook search <words>`" + ` (days whose report mentions all the words).
 - How reports should be written (template, grouping, what to leave out): ` + "`daybook instructions --set \"<requirements>\"`" + `;

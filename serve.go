@@ -86,6 +86,7 @@ func newServer(port int) http.Handler {
 	themeRoutes(mux)
 	issueRoutes(mux)
 	effortRoutes(mux)
+	historyRoutes(mux)
 	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -148,7 +149,7 @@ func newServer(port int) http.Handler {
 			err = usageErr("", "the report is empty; nothing was saved.")
 		}
 		if err == nil {
-			err = writeFile(reportPath(date), []byte(strings.TrimRight(body.Report, "\n")+"\n"))
+			err = saveTracked(reportPath(date), strings.TrimRight(body.Report, "\n")+"\n", byYou, "edited", "")
 		}
 		if err != nil {
 			sendErr(w, err)
@@ -335,10 +336,15 @@ func newServer(port int) http.Handler {
 	mux.HandleFunc("PUT /api/project/{name}/roadmap", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Roadmap string `json:"roadmap"`
+			Drafted bool   `json:"drafted"` // the AI's draft, saved by the user
 		}
 		err := readBody(r, &body)
 		if err == nil {
-			err = saveRoadmap(loadConfig(), r.PathValue("name"), body.Roadmap)
+			by, action := byYou, "edited"
+			if body.Drafted {
+				by, action = byAI, "drafted"
+			}
+			err = saveRoadmap(loadConfig(), r.PathValue("name"), body.Roadmap, by, action)
 		}
 		if err != nil {
 			sendErr(w, err)
@@ -385,7 +391,7 @@ func newServer(port int) http.Handler {
 			err = usageErr("", "the summary is empty; nothing was saved.")
 		}
 		if err == nil {
-			err = writeFile(summaryPath(p.Name), []byte(strings.TrimRight(body.Summary, "\n")+"\n"))
+			err = saveTracked(summaryPath(p.Name), strings.TrimRight(body.Summary, "\n")+"\n", byYou, "edited", "")
 		}
 		if err != nil {
 			sendErr(w, err)

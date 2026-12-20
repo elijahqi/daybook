@@ -370,6 +370,7 @@ func commands() []*Cmd {
 	all = append(all, themeCommands()...)
 	all = append(all, issueCommand(), searchCommand(), statsCommand())
 	all = append(all, projectFixCommands()...)
+	all = append(all, historyCommand())
 	return all
 }
 
@@ -651,7 +652,7 @@ func cmdEdit(c *Ctx) (any, string, error) {
 	if !strings.HasSuffix(body, "\n") {
 		body += "\n"
 	}
-	if err := writeFile(reportPath(date), []byte(body)); err != nil {
+	if err := saveTracked(reportPath(date), body, cliAuthor(), "edited", ""); err != nil {
 		return nil, "", err
 	}
 	return map[string]any{"ok": true, "date": date, "path": reportPath(date)}, "Saved " + reportPath(date), nil
@@ -1012,7 +1013,7 @@ func cmdProjectRoadmap(c *Ctx) (any, string, error) {
 	text := d.Roadmap
 	switch {
 	case c.Has("clear"):
-		if err := saveRoadmap(cfg, name, ""); err != nil {
+		if err := saveRoadmap(cfg, name, "", cliAuthor(), "cleared"); err != nil {
 			return nil, "", err
 		}
 		text, res["saved"] = "", true
@@ -1030,7 +1031,7 @@ func cmdProjectRoadmap(c *Ctx) (any, string, error) {
 		if strings.TrimSpace(string(raw)) == "" {
 			return nil, "", usageErr("use --clear to remove it", "the roadmap is empty.")
 		}
-		if err := saveRoadmap(cfg, name, string(raw)); err != nil {
+		if err := saveRoadmap(cfg, name, string(raw), cliAuthor(), "edited"); err != nil {
 			return nil, "", err
 		}
 		text, res["saved"] = string(raw), true
@@ -1044,7 +1045,7 @@ func cmdProjectRoadmap(c *Ctx) (any, string, error) {
 		}
 		text = draft
 		if c.Has("save") {
-			if err := saveRoadmap(cfg, name, draft); err != nil {
+			if err := saveRoadmap(cfg, name, draft, byAI, "drafted"); err != nil {
 				return nil, "", err
 			}
 			res["saved"] = true
@@ -1127,7 +1128,7 @@ func cmdSummaryEdit(c *Ctx) (any, string, error) {
 	if strings.TrimSpace(string(raw)) == "" {
 		return nil, "", usageErr("", "the new text is empty; nothing was changed.")
 	}
-	if err := writeFile(summaryPath(p.Name), []byte(strings.TrimRight(string(raw), "\n")+"\n")); err != nil {
+	if err := saveTracked(summaryPath(p.Name), strings.TrimRight(string(raw), "\n")+"\n", cliAuthor(), "edited", ""); err != nil {
 		return nil, "", err
 	}
 	return map[string]any{"ok": true, "period": p.Name, "path": summaryPath(p.Name)}, "Saved " + summaryPath(p.Name), nil

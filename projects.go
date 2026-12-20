@@ -376,17 +376,14 @@ func noProject(name string) error {
 	return fail("daybook project list", "there is no project called %q.", name)
 }
 
-func saveRoadmap(cfg Config, name, text string) error {
+func saveRoadmap(cfg Config, name, text, by, action string) error {
 	if _, ok := projectDetail(cfg, name); !ok {
 		return noProject(name)
 	}
 	if strings.TrimSpace(text) == "" {
-		if err := os.Remove(roadmapPath(name)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
+		return removeTracked(roadmapPath(name), by)
 	}
-	return writeFile(roadmapPath(name), []byte(strings.TrimSpace(text)+"\n"))
+	return saveTracked(roadmapPath(name), strings.TrimSpace(text)+"\n", by, action, "")
 }
 
 // draftRoadmap asks the model for an updated roadmap from the project's

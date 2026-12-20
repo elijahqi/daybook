@@ -278,7 +278,11 @@ Daily reports (` + fmt.Sprint(n) + ` days):
 		return nil, err
 	}
 	body := fmt.Sprintf("# %s\n\n%s\n", p.Name, strings.TrimSpace(text))
-	if err := writeFile(path, []byte(body)); err != nil {
+	action := "written"
+	if fileExists(path) {
+		action = "rewritten"
+	}
+	if err := saveTracked(path, body, byAI, action, ""); err != nil {
 		return nil, err
 	}
 	res["summary"], res["reports"] = body, n
