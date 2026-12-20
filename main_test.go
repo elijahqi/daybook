@@ -887,3 +887,43 @@ func TestScanRoots(t *testing.T) {
 		t.Fatalf("removing the last root must leave an empty list, not a missing one: %#v %v", cfg.ScanRoots, err)
 	}
 }
+
+func TestProposals(t *testing.T) {
+	cfg := sandbox(t)
+	_ = saveConfig(cfg)
+	t.Setenv("DAYBOOK_CHAT", "1")
+	c := loadConfig()
+	if err := configSet(&c, "chat_cmd", "evil", "set"); err == nil || !strings.Contains(err.Error(), "propose") {
+		t.Fatalf("the chat must be pointed to propose: %v", err)
+	}
+	cmds := proposeCommands()
+	if _, _, err := cmds[0].Run(&Ctx{Args: []string{"chat_cmd", "my-ai -p --model {model}"}, opts: map[string][]string{"why": {"use my wrapper"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cmds[0].Run(&Ctx{Args: []string{"chat_effort", "rm -rf /"}}); err == nil {
+		t.Fatal("an invalid value must be refused before it is offered")
+	}
+	ps := proposalsSince(time.Time{})
+	if len(ps) != 1 || ps[0].Status != "pending" || loadConfig().ChatCmd == "my-ai -p --model {model}" {
+		t.Fatalf("a proposal changes nothing by itself: %+v", ps)
+	}
+	// The user's click, from the page: not the chat's environment.
+	t.Setenv("DAYBOOK_CHAT", "")
+	h := newServer(7788)
+	req := httptest.NewRequest("POST", "/api/proposals/"+ps[0].ID+"/apply", nil)
+	req.Host = "localhost:7788"
+	req.Header.Set("X-Daybook", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || loadConfig().ChatCmd != "my-ai -p --model {model}" {
+		t.Fatalf("apply failed: %d %s", rec.Code, rec.Body)
+	}
+	if p, _ := findProposal(ps[0].ID); p.Status != "applied" {
+		t.Fatalf("status %q", p.Status)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Fatal("a proposal applies once")
+	}
+}

@@ -274,15 +274,24 @@ func splitList(s string) []string {
 // configSet changes one key. op is "set", "add" or "rm"; the last two only
 // apply to list settings.
 func configSet(cfg *Config, key, value, op string) error {
+	if _, err := configField(cfg, key); err != nil {
+		return err
+	}
+	// These settings decide what Daybook runs. The chat assistant reads
+	// report text, which can carry someone else's words, so it proposes the
+	// change and the user applies it with a click.
+	if protectedSetting(key) && os.Getenv("DAYBOOK_CHAT") == "1" {
+		return fail("daybook propose setting "+key+" <value> --why \"...\"", "%s is changed only with the user's click: propose it instead.", key)
+	}
+	return setConfigValue(cfg, key, value, op)
+}
+
+// setConfigValue is configSet without the chat check: for the user's own
+// click on a proposal.
+func setConfigValue(cfg *Config, key, value, op string) error {
 	f, err := configField(cfg, key)
 	if err != nil {
 		return err
-	}
-	// These two settings are shell commands Daybook runs. The chat assistant
-	// reads report text, which can carry someone else's words, so it is not
-	// allowed to change what gets executed.
-	if protectedSetting(key) && os.Getenv("DAYBOOK_CHAT") == "1" {
-		return fail("run this from a terminal", "%s cannot be changed from the chat box.", key)
 	}
 	if op != "set" && f.Kind() != reflect.Slice {
 		return usageErr(fmt.Sprintf("daybook config set %s <value>", key), "%s is not a list.", key)
@@ -351,7 +360,7 @@ func configReset(cfg *Config, key string) error {
 		return err
 	}
 	if protectedSetting(key) && os.Getenv("DAYBOOK_CHAT") == "1" {
-		return fail("run this from a terminal", "%s cannot be changed from the chat box.", key)
+		return fail("daybook propose setting "+key+" <value> --why \"...\"", "%s is changed only with the user's click: propose it instead.", key)
 	}
 	def := defaultConfig()
 	d, _ := configField(&def, key)

@@ -140,7 +140,10 @@ Rules:
 - To find when something happened, or what was done about it: ` + "`daybook search <words>`" + ` lists the days whose report mentions them, then ` + "`daybook show <date>`" + `.
 - Building a report takes up to a minute per day; say so before building several days.
 - Never delete a task or rewrite a whole report without the user asking for exactly that.
-- You cannot change which AI command Daybook runs (summarizer_cmd, chat_cmd); tell the user to do that from a terminal.
+- The user wants to do everything here, without a terminal. Two things you cannot do directly, you propose, and the user approves with one click in this chat box:
+  - Settings that decide what Daybook runs (summarizer_cmd, review_cmd, chat_cmd, chat_models_cmd, update_repo): ` + "`daybook propose setting <key> <value> --why \"...\"`" + `. For a wrapper in chat_cmd, keep {model} and {effort} where its model and effort go, or leave them out if it has none.
+  - Any other command on this computer (installing or logging in a tool, a git or shell check): ` + "`daybook propose run --cmd \"...\" --why \"...\"`" + `. Its output comes back to you as the next message.
+  After proposing, say in one line that a card is waiting for their click. Never say it is done before that.
 
 The user's message follows.
 
@@ -263,7 +266,8 @@ type ChatState struct {
 	Session  string        `json:"session"`
 	Messages []ChatMessage `json:"messages"`
 	Busy     bool          `json:"busy"`
-	Since    time.Time     `json:"since,omitempty"` // when the running turn started
+	Since    time.Time     `json:"since,omitempty"`   // when the running turn started
+	Started  time.Time     `json:"started,omitempty"` // when this conversation began
 }
 
 var (
@@ -274,6 +278,42 @@ var (
 )
 
 var errStopped = errors.New("stopped")
+
+// startTurnLocked shows a message and sends prompt to the assistant in the
+// background. chatMu must be held.
+func startTurnLocked(prompt string, shown ChatMessage, date string) {
+	chatNow.Busy, chatNow.Since = true, time.Now()
+	chatNow.Messages = append(chatNow.Messages, shown)
+	session := chatNow.Session
+	ctx, stop := context.WithCancel(context.Background())
+	chatStop = stop
+	saveChat()
+
+	go func() {
+		reply, err := chatCtx(ctx, loadConfig(), prompt, session, date)
+		// The AI tool may have dropped the old conversation; start a new one
+		// rather than failing every message from now on.
+		if err != nil && session != "" && !errors.Is(err, errStopped) && strings.Contains(err.Error(), "resume") {
+			reply, err = chatCtx(ctx, loadConfig(), prompt, "", date)
+		}
+		chatMu.Lock()
+		defer chatMu.Unlock()
+		stop()
+		chatStop = nil
+		chatNow.Busy, chatNow.Since = false, time.Time{}
+		if errors.Is(err, errStopped) {
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "stopped", Time: time.Now()})
+		} else if err != nil {
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now()})
+		} else {
+			if reply.Session != "" {
+				chatNow.Session = reply.Session
+			}
+			chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now(), Model: reply.Model})
+		}
+		saveChat()
+	}()
+}
 
 func chatPath() string { return filepath.Join(homeDir(), "chat.json") }
 
@@ -304,7 +344,8 @@ func chatRoutes(mux *http.ServeMux) {
 		loadChat()
 		st := chatNow
 		chatMu.Unlock()
-		sendJSON(w, 200, map[string]any{"session": st.Session, "messages": st.Messages, "busy": st.Busy, "since": st.Since, "options": chatOptions(loadConfig())})
+		sendJSON(w, 200, map[string]any{"session": st.Session, "messages": st.Messages, "busy": st.Busy, "since": st.Since,
+			"options": chatOptions(loadConfig()), "proposals": proposalsSince(st.Started)})
 	})
 
 	// Starts a turn and returns at once; the page polls GET /api/chat.
@@ -332,39 +373,9 @@ func chatRoutes(mux *http.ServeMux) {
 			sendErr(w, fail("", "the assistant is still working on the last message."))
 			return
 		}
-		chatNow.Busy, chatNow.Since = true, time.Now()
-		chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "me", Text: msg, Time: time.Now()})
-		session := chatNow.Session
-		ctx, stop := context.WithCancel(context.Background())
-		chatStop = stop
-		saveChat()
+		startTurnLocked(msg, ChatMessage{Kind: "me", Text: msg, Time: time.Now()}, body.Date)
 		st := chatNow
 		chatMu.Unlock()
-
-		go func() {
-			reply, err := chatCtx(ctx, loadConfig(), msg, session, body.Date)
-			// The AI tool may have dropped the old conversation; start a new one
-			// rather than failing every message from now on.
-			if err != nil && session != "" && !errors.Is(err, errStopped) && strings.Contains(err.Error(), "resume") {
-				reply, err = chatCtx(ctx, loadConfig(), msg, "", body.Date)
-			}
-			chatMu.Lock()
-			defer chatMu.Unlock()
-			stop()
-			chatStop = nil
-			chatNow.Busy, chatNow.Since = false, time.Time{}
-			if errors.Is(err, errStopped) {
-				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "stopped", Time: time.Now()})
-			} else if err != nil {
-				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now()})
-			} else {
-				if reply.Session != "" {
-					chatNow.Session = reply.Session
-				}
-				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now(), Model: reply.Model})
-			}
-			saveChat()
-		}()
 		sendJSON(w, 200, st)
 	})
 
@@ -385,7 +396,7 @@ func chatRoutes(mux *http.ServeMux) {
 			sendErr(w, fail("", "wait for the assistant to finish before starting a new chat."))
 			return
 		}
-		chatNow = ChatState{Messages: []ChatMessage{}}
+		chatNow = ChatState{Messages: []ChatMessage{}, Started: time.Now()}
 		saveChat()
 		sendJSON(w, 200, chatNow)
 	})

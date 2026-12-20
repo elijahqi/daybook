@@ -371,6 +371,7 @@ func commands() []*Cmd {
 	all = append(all, issueCommand(), searchCommand(), statsCommand())
 	all = append(all, projectFixCommands()...)
 	all = append(all, historyCommand())
+	all = append(all, proposeCommands()...)
 	return all
 }
 
@@ -398,7 +399,7 @@ func cmdInit(c *Ctx) (any, string, error) {
 	// otherwise the first one found on this machine is used.
 	if v := c.Str("summarizer"); v != "" {
 		if os.Getenv("DAYBOOK_CHAT") == "1" {
-			return nil, "", fail("run this from a terminal", "the summarizer cannot be changed from the chat box.")
+			return nil, "", fail("daybook propose setting summarizer_cmd <value> --why \"...\"", "the summarizer is changed only with the user's click: propose it instead.")
 		}
 		cfg.SummarizerCmd = v
 		// A hand-picked command line usually means claude is not the entry

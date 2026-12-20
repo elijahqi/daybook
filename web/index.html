@@ -181,6 +181,14 @@
   #chat-opts:empty, #chat-opts.off { display: none; }
   #chat-opts select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
   #chat-opts select[hidden] { display: none; }
+  .msg.proposal { align-self: stretch; max-width: 100%; background: var(--panel); border: 1px solid var(--accent); }
+  .msg.proposal .why { font-weight: 600; margin-bottom: 4px; }
+  .msg.proposal pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--bg); padding: 6px 8px; border-radius: 6px; margin: 4px 0; max-height: 220px; overflow: auto; }
+  .msg.proposal .pv { display: flex; gap: 8px; align-items: baseline; font-size: 12px; margin-top: 2px; }
+  .msg.proposal .pv code { word-break: break-all; }
+  .msg.proposal .bar { margin-top: 8px; }
+  .msg.proposal .ok { color: var(--accent); }
+  .msg.proposal .bad { color: #d9534f; }
   .msg .used { display: block; margin-top: 4px; font-size: 11px; color: var(--dim); }
   #chat-close { font-size: 18px !important; line-height: 1; }
   #chat-log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -407,6 +415,21 @@ const EN = {
   '这一次把内容清空了。': 'The content was cleared here.',
   'AI = 自动生成；你 = 在网页上改的；助手 = 右下角对话；命令行 = 你或其他 AI 用命令改的': 'AI = generated; You = edited on this page; Assistant = the chat here; Command line = you or another AI using commands',
   '关闭': 'Close',
+  '已运行': 'Ran',
+  '修改设置': 'Change setting',
+  '现在': 'now',
+  '加上': 'add',
+  '去掉': 'remove',
+  '改为': 'new',
+  '运行命令': 'Run a command',
+  '应用': 'Apply',
+  '运行': 'Run',
+  '不用了': 'No thanks',
+  '正在运行…': 'Running…',
+  '已应用': 'Applied',
+  '失败': 'Failed',
+  '没有采用': 'Not used',
+  '输出': 'Output',
   '模型': 'Model',
   '思考': 'Effort',
   '低': 'low', '中': 'medium', '高': 'high', '很高': 'extra high', '最高': 'max',
@@ -1486,7 +1509,12 @@ function chatRender(st) {
   const log = $('#chat-log');
   log.innerHTML = '';
   chatWelcome();
-  for (const m of st.messages) {
+  // Messages and proposals, in the order they happened.
+  const items = st.messages.map(m => ({ t: m.t, m })).concat((st.proposals || []).map(p => ({ t: p.t, p })))
+    .sort((a, b) => new Date(a.t) - new Date(b.t));
+  for (const { m, p } of items) {
+    if (p) { chatAdd('proposal', proposalCard(p)); continue; }
+    if (m.kind === 'ran') { chatAdd('me', `<span class="help">${L('已运行')}</span> <code>${esc(m.text)}</code>`); continue; }
     if (m.kind === 'stopped') chatAdd('err', esc(L('已停止。停止前已经做完的修改会保留。')));
     else chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) + (m.model ? `<span class="used">${esc(m.model)}</span>` : '') : esc(m.text));
   }
@@ -1505,6 +1533,31 @@ function chatRender(st) {
   $('#chat-send').disabled = !!st.busy;
   chatOptions(st.options);
 }
+function proposalCard(p) {
+  const what = p.kind === 'setting'
+    ? `<div>${L('修改设置')} <code>${esc(p.key)}</code></div>
+       <div class="pv"><span class="help">${L('现在')}</span><code>${esc(p.current || '—')}</code></div>
+       <div class="pv"><span class="help">${p.op === 'add' ? L('加上') : p.op === 'rm' ? L('去掉') : L('改为')}</span><code>${esc(p.value)}</code></div>`
+    : `<div>${L('运行命令')}</div><pre>${esc(p.command)}</pre>`;
+  const status = {
+    pending: `<div class="bar"><button class="btn primary small" data-prop="apply" data-id="${esc(p.id)}">${p.kind === 'setting' ? L('应用') : L('运行')}</button><button class="btn small" data-prop="decline" data-id="${esc(p.id)}">${L('不用了')}</button></div>`,
+    running: `<div class="help">${L('正在运行…')}</div>`,
+    applied: `<div class="help ok">${p.kind === 'setting' ? L('已应用') : L('已运行')}</div>`,
+    failed: `<div class="help bad">${L('失败')}</div>`,
+    declined: `<div class="help">${L('没有采用')}</div>`,
+  }[p.status] || '';
+  const out = p.output ? `<details><summary>${L('输出')}</summary><pre>${esc(p.output)}</pre></details>` : '';
+  return `${p.why ? `<div class="why">${esc(p.why)}</div>` : ''}${what}${status}${out}`;
+}
+$('#chat-log').addEventListener('click', async e => {
+  const b = e.target.closest('[data-prop]');
+  if (!b) return;
+  b.disabled = true;
+  try { await api('POST', `/api/proposals/${encodeURIComponent(b.dataset.id)}/${b.dataset.prop}`); }
+  catch (err) { toast(L('失败：') + err.message); }
+  const st = await chatSync();
+  if (st && !st.busy && b.dataset.prop === 'apply') chatDone();
+});
 const EFFORT_NAME = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
 function chatOptions(o) {
   if (o) chatState.opts = o; else o = chatState.opts;
