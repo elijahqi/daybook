@@ -86,13 +86,13 @@ else
 
   if [ "$cli" = 1 ]; then
     arch=$(uname -m | sed 's/x86_64/amd64/')
-    echo "Downloading Daybook $version (command-line tool)…"
+    echo "Downloading Daybook ${version} (command-line tool)..."
     curl -fsSL -o "$tmp/daybook.tar.gz" "$base/daybook-$version-macos-$arch.tar.gz"
     tar -xzf "$tmp/daybook.tar.gz" -C "$tmp"
     install_cli "$tmp/daybook-macos-$arch"
   else
     app="/Applications/Daybook.app"
-    echo "Downloading Daybook $version…"
+    echo "Downloading Daybook ${version}..."
     curl -fsSL -o "$tmp/Daybook.zip" "$base/Daybook-$version-macOS.zip"
     ditto -x -k "$tmp/Daybook.zip" "$tmp"
     [ -x "$tmp/Daybook.app/Contents/Resources/daybook" ] || { echo "The download is not a Daybook app." >&2; exit 1; }
