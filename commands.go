@@ -226,12 +226,12 @@ func commands() []*Cmd {
 			Run:     func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "rm") },
 		},
 		{
-			Path:       []string{"project", "list"},
-			Summary:    "List the projects that have been worked on, most recently active first.",
+			Path:    []string{"project", "list"},
+			Summary: "List the projects that have been worked on, most recently active first.",
 			Discussion: "A project is a git repository found in the collected sessions and commits, named after the repository's main folder, so every worktree of a repository is one project. " +
 				"Sessions in a folder that is no repository (the home folder, ~/Code) still go into the report but are not a project; sessions in temporary folders are skipped. " +
 				"Wrong or unwanted names are fixed with `project rename` and `project hide`.",
-			Run:        cmdProjectList,
+			Run: cmdProjectList,
 		},
 		{
 			Path:    []string{"project", "show"},
