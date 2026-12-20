@@ -1026,9 +1026,6 @@ func TestLocalNames(t *testing.T) {
 	if pageURL(7788) != "http://daybook.localhost:7788" || pageURL(80) != "http://daybook.localhost" {
 		t.Fatal(pageURL(7788), pageURL(80))
 	}
-	if a := lanAddresses(7788); a[0] != "http://daybook.local:7788" {
-		t.Fatal(a)
-	}
 	srv := newServer(7788)
 	for host, want := range map[string]int{"daybook.localhost:7788": 200, "evil.example:7788": 401} {
 		req := httptest.NewRequest("GET", "/api/days", nil)

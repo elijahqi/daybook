@@ -11,12 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
 	"sort"
-	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"time"
 )
 
@@ -51,12 +47,8 @@ func isLocalHost(host string) bool {
 		host == "127.0.0.1" || host == "[::1]" || host == "::1"
 }
 
-// localName and lanName are the page's names on this Mac and on the local
-// network (published over Bonjour while network access is on).
-const (
-	localName = "daybook.localhost"
-	lanName   = "daybook.local"
-)
+// localName is the page's name on this Mac.
+const localName = "daybook.localhost"
 
 // hostURL leaves out the port when it is the web's default.
 func hostURL(host string, port int) string {
@@ -68,93 +60,6 @@ func hostURL(host string, port int) string {
 
 // pageURL is where this Mac opens the page.
 func pageURL(port int) string { return hostURL(localName, port) }
-
-// primaryIP is the address other devices on the local network reach this
-// Mac at: the first Wi-Fi or Ethernet address (en0 before en1), since the
-// default route may leave through a VPN that nobody nearby can reach.
-func primaryIP() string {
-	ifaces, _ := net.Interfaces()
-	sort.Slice(ifaces, func(a, b int) bool { return ifaces[a].Index < ifaces[b].Index })
-	for _, ifc := range ifaces {
-		if !strings.HasPrefix(ifc.Name, "en") || ifc.Flags&net.FlagUp == 0 {
-			continue
-		}
-		addrs, _ := ifc.Addrs()
-		for _, a := range addrs {
-			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLinkLocalUnicast() && !ipn.IP.IsLoopback() {
-				return ipn.IP.String()
-			}
-		}
-	}
-	return ""
-}
-
-// published is the running Bonjour announcement, so it can be ended
-// before the server exits; dns-sd would otherwise outlive it.
-var (
-	publishMu sync.Mutex
-	published *exec.Cmd
-)
-
-// unpublish ends the announcement. Called before the server exits.
-func unpublish() {
-	publishMu.Lock()
-	defer publishMu.Unlock()
-	if published != nil && published.Process != nil {
-		_ = published.Process.Kill()
-	}
-	published = nil
-}
-
-// exitServer ends the announcement, then the process.
-func exitServer(code int) {
-	unpublish()
-	os.Exit(code)
-}
-
-// publishName announces daybook.local on the local network with macOS's
-// own Bonjour tool, and follows the Mac to a new address when it changes
-// network. It runs for as long as the server does.
-func publishName(port int) {
-	if _, err := exec.LookPath("dns-sd"); err != nil {
-		return
-	}
-	// End the announcement with the server, however it is stopped.
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	go func() { <-sig; exitServer(0) }()
-	var done chan struct{}
-	ip := ""
-	for {
-		now := primaryIP()
-		exited := false
-		if done != nil {
-			select {
-			case <-done:
-				exited = true
-			default:
-			}
-		}
-		if now != ip || exited || (done == nil && now != "") {
-			if done != nil && !exited {
-				unpublish()
-				<-done
-			}
-			done, ip = nil, now
-			if ip != "" {
-				c := exec.Command("dns-sd", "-P", "Daybook", "_http._tcp", "local", strconv.Itoa(port), lanName, ip)
-				if c.Start() == nil {
-					publishMu.Lock()
-					published = c
-					publishMu.Unlock()
-					done = make(chan struct{})
-					go func(c *exec.Cmd, d chan struct{}) { _ = c.Wait(); close(d) }(c, done)
-				}
-			}
-		}
-		time.Sleep(30 * time.Second)
-	}
-}
 
 // tailscaleName is this Mac's MagicDNS name (short form, e.g. "my-mac"),
 // when Tailscale is installed and MagicDNS is on; other devices on the
@@ -257,7 +162,7 @@ func lanAddresses(port int) []string {
 		}
 	}
 	sort.Strings(out)
-	front := []string{hostURL(lanName, port)}
+	var front []string
 	if ts := tailscaleName(); ts != "" {
 		front = append(front, hostURL(ts, port))
 	}
@@ -277,7 +182,7 @@ func restartServer() bool {
 	}
 	go func() {
 		time.Sleep(700 * time.Millisecond)
-		exitServer(0)
+		os.Exit(0)
 	}()
 	return true
 }

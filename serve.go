@@ -550,7 +550,6 @@ func cmdServe(c *Ctx) (any, string, error) {
 	}
 	fmt.Fprintf(os.Stderr, "daybook is serving %s\n", pageURL(port))
 	if cfg.Listen == "lan" {
-		go publishName(port)
 		fmt.Fprintf(os.Stderr, "and on the network: %s (with the access code; see Settings)\n", strings.Join(lanAddresses(port), ", "))
 	}
 	return nil, "", http.Serve(ln, newServer(port))
