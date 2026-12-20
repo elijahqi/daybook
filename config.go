@@ -35,13 +35,19 @@ type Config struct {
 	MaxInputChars int      `json:"max_input_chars" help:"upper bound on the text sent to the model for one day"`
 	SummarizerCmd string   `json:"summarizer_cmd" help:"command that writes the daily report: reads the prompt on stdin, prints the answer. Runs every day, so a small fast model is recommended (default: Claude Haiku). none writes a plain outline without a model"`
 	ReviewCmd     string   `json:"review_cmd" help:"command that writes month, quarter and year reviews and drafts roadmaps. It weighs many days against each other and runs rarely, so a stronger model is recommended (default: Claude Sonnet). Empty uses summarizer_cmd"`
-	ChatCmd       string   `json:"chat_cmd" help:"command behind the page's chat box: a Claude Code compatible command line allowed to run only daybook and cadence. Default is Claude Haiku; switch its --model to sonnet if it fumbles multi-step requests. none turns the chat off"`
+	ChatCmd       string   `json:"chat_cmd" help:"command behind the page's chat box: a Claude Code compatible command line that may read files and run only daybook and cadence. {model} and {effort} are replaced with the choices in the chat box; a command line without them hides those menus. none turns the chat off"`
+	ChatModel     string   `json:"chat_model" help:"model the chat box uses, picked in the chat box; put in place of {model} in chat_cmd"`
+	ChatEffort    string   `json:"chat_effort" help:"effort level the chat box uses, picked in the chat box; put in place of {effort} in chat_cmd"`
+	ChatModels    []string `json:"chat_models" help:"models offered in the chat box. Claude's aliases (haiku, sonnet, opus) always mean the newest model of that kind; a full model name works too"`
+	ChatEfforts   []string `json:"chat_efforts" help:"effort levels offered in the chat box"`
+	ChatModelsCmd string   `json:"chat_models_cmd" help:"optional command that prints the models to offer, one per line, for a wrapper that has its own; when set it replaces chat_models"`
 	Appearance    string   `json:"appearance" help:"auto follows the system's light or dark mode; light or dark fixes it. Colours and anything else are changed with a theme: daybook theme"`
 	Theme         string   `json:"theme" help:"theme of the web page; list them with daybook theme, switch with daybook theme use <id>"`
 	ShellEnv      string   `json:"shell_env" help:"on runs the AI commands with the environment of your login shell, so a token, API key, proxy or PATH set in ~/.zshrc works the same as in a terminal (read at run time, kept in memory, never saved); off uses only the environment Daybook was started with"`
 	UpdateCheck   string   `json:"update_check" help:"on looks for a new version a few times a day and shows it on the page and in the menu bar; off never asks. Installing is always a click or a command, never automatic"`
 	UpdateRepo    string   `json:"update_repo" help:"GitHub repository releases are read from"`
 	Repos         []string `json:"repos" help:"extra git repositories to read commits from, besides those found through Claude Code sessions"`
+	ScanRoots     []string `json:"scan_roots" help:"folders searched for git repositories, so your own commits made outside Claude Code (in an editor or a terminal) are found too; filled in on first use with the folders in your home that hold repositories; empty turns the search off"`
 	Exclude       []string `json:"exclude" help:"paths left out entirely; a session or repository under any of them is ignored"`
 	Disabled      []string `json:"disabled_sources" help:"sources to skip: claude, git, lark, cadence"`
 	ClaudeDir     string   `json:"claude_dir" help:"Claude Code config directory; empty means $CLAUDE_CONFIG_DIR or ~/.claude"`
@@ -121,6 +127,10 @@ func defaultConfig() Config {
 		SummarizerCmd: defaultSummarizer,
 		ReviewCmd:     defaultReviewCmd,
 		ChatCmd:       defaultChatCmd,
+		ChatModel:     "haiku",
+		ChatEffort:    "medium",
+		ChatModels:    []string{"haiku", "sonnet", "opus"},
+		ChatEfforts:   []string{"low", "medium", "high", "xhigh", "max"},
 		Exclude:       defaultExclude(),
 		UpdateCheck:   "on",
 		ShellEnv:      "on",
@@ -292,9 +302,12 @@ func configSet(cfg *Config, key, value, op string) error {
 	case reflect.Slice:
 		cur, _ := f.Interface().([]string)
 		vals := splitList(value)
-		if key == "repos" || key == "exclude" {
+		if key == "repos" || key == "exclude" || key == "scan_roots" {
 			for i, p := range vals {
 				vals[i] = expandPath(p)
+			}
+			for i, p := range cur {
+				cur[i] = expandPath(p)
 			}
 		}
 		switch op {
@@ -315,6 +328,11 @@ func configSet(cfg *Config, key, value, op string) error {
 			}
 			cur = kept
 		}
+		// Empty, not missing: an empty scan_roots means the search is off,
+		// while a missing one is filled in.
+		if cur == nil {
+			cur = []string{}
+		}
 		f.Set(reflect.ValueOf(cur))
 	}
 	return nil
@@ -323,7 +341,7 @@ func configSet(cfg *Config, key, value, op string) error {
 // protectedSetting names the settings that decide what code Daybook runs or
 // installs. The chat assistant may not change them.
 func protectedSetting(key string) bool {
-	return key == "summarizer_cmd" || key == "review_cmd" || key == "chat_cmd" || key == "update_repo"
+	return key == "summarizer_cmd" || key == "review_cmd" || key == "chat_cmd" || key == "chat_models_cmd" || key == "update_repo"
 }
 
 // configReset puts one setting back to its recommended value.
@@ -362,6 +380,10 @@ func validateSetting(key, value string) error {
 	case "ui_language":
 		if value != "auto" && value != "zh" && value != "en" {
 			return usageErr("", "ui_language is auto, zh or en, not %q.", value)
+		}
+	case "chat_model", "chat_effort":
+		if !choiceRe.MatchString(value) {
+			return usageErr("", "%s may hold letters, digits and . _ - : / @ [ ] only, not %q.", key, value)
 		}
 	case "report_time":
 		if _, _, err := parseClock(value); err != nil {

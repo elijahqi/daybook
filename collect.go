@@ -359,10 +359,13 @@ func collectGit(cfg Config, dirs []string, from, to time.Time) ([]Commit, Source
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, SourceStatus{State: "skipped", Detail: "git is not installed"}
 	}
+	ensureScanRoots(&cfg)
 	seen := map[string]bool{}
 	hashes := map[string]bool{}
 	var out []Commit
-	for _, d := range append(append([]string{}, dirs...), cfg.Repos...) {
+	all := append(append([]string{}, dirs...), cfg.Repos...)
+	all = append(all, scannedRepos(cfg, from)...)
+	for _, d := range all {
 		d = expandPath(d)
 		if underAny(d, cfg.Exclude) {
 			continue

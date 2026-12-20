@@ -25,7 +25,7 @@ import (
 // defaultChatCmd runs Claude Code headless. It can read, list and search
 // the home folder, except keys and credentials, and run only daybook,
 // cadence and ls. It cannot write files or reach the network.
-const defaultChatCmd = `claude -p --model haiku --tools Bash Read Glob Grep --add-dir ~ ` +
+const defaultChatCmd = `claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
 	`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
 	`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
 	`--output-format json`
@@ -33,10 +33,83 @@ const defaultChatCmd = `claude -p --model haiku --tools Bash Read Glob Grep --ad
 // oldChatCmds are earlier defaults; a config still holding one gets the
 // current default, since the user never chose it.
 var oldChatCmds = []string{
+	`claude -p --model haiku --tools Bash Read Glob Grep --add-dir ~ ` +
+		`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
+		`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
+		`--output-format json`,
 	`claude -p --model haiku --tools Bash --allowedTools "Bash(daybook *)" "Bash(cadence *)" --output-format json`,
 }
 
 var sessionRe = regexp.MustCompile(`^[0-9a-fA-F-]{8,64}$`)
+
+// choiceRe is what a model or effort name may look like; it is pasted into
+// a shell command line, so nothing else is allowed.
+var choiceRe = regexp.MustCompile(`^[A-Za-z0-9._:/@\[\]-]{1,80}$`)
+
+// fillChoices puts the chat box's model and effort into the command line.
+func fillChoices(cmdline string, cfg Config) string {
+	pick := func(v, fallback string) string {
+		if choiceRe.MatchString(v) {
+			return "'" + v + "'"
+		}
+		return fallback
+	}
+	cmdline = strings.ReplaceAll(cmdline, "{model}", pick(cfg.ChatModel, "haiku"))
+	return strings.ReplaceAll(cmdline, "{effort}", pick(cfg.ChatEffort, "medium"))
+}
+
+// ChatOptions is what the chat box offers.
+type ChatOptions struct {
+	Models    []string `json:"models"`
+	Efforts   []string `json:"efforts"`
+	Model     string   `json:"model"`
+	Effort    string   `json:"effort"`
+	HasModel  bool     `json:"hasModel"`  // chat_cmd takes {model}
+	HasEffort bool     `json:"hasEffort"` // chat_cmd takes {effort}
+}
+
+var (
+	modelsMu      sync.Mutex
+	modelsCache   []string
+	modelsCacheAt time.Time
+	modelsCacheOf string
+)
+
+func chatOptions(cfg Config) ChatOptions {
+	o := ChatOptions{Models: cfg.ChatModels, Efforts: cfg.ChatEfforts, Model: cfg.ChatModel, Effort: cfg.ChatEffort,
+		HasModel: strings.Contains(cfg.ChatCmd, "{model}"), HasEffort: strings.Contains(cfg.ChatCmd, "{effort}")}
+	if c := strings.TrimSpace(cfg.ChatModelsCmd); c != "" {
+		modelsMu.Lock()
+		defer modelsMu.Unlock()
+		// A wrapper's own list, asked again every ten minutes.
+		if c != modelsCacheOf || time.Since(modelsCacheAt) > 10*time.Minute {
+			modelsCache, modelsCacheOf, modelsCacheAt = nil, c, time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			cmd := exec.CommandContext(ctx, "sh", "-c", c)
+			cmd.Env, cmd.Dir = modelEnv(cfg), homeDir()
+			out, err := cmd.Output()
+			cancel()
+			if err == nil {
+				for _, l := range strings.Split(string(out), "\n") {
+					if l = strings.TrimSpace(l); choiceRe.MatchString(l) {
+						modelsCache = append(modelsCache, l)
+					}
+				}
+			}
+		}
+		if len(modelsCache) > 0 {
+			o.Models = modelsCache
+		}
+	}
+	// The current choice is always on the list, even if typed by hand.
+	if o.Model != "" && !contains(o.Models, o.Model) {
+		o.Models = append([]string{o.Model}, o.Models...)
+	}
+	if o.Effort != "" && !contains(o.Efforts, o.Effort) {
+		o.Efforts = append([]string{o.Effort}, o.Efforts...)
+	}
+	return o
+}
 
 func chatPreamble(cfg Config, viewing string) string {
 	now := time.Now()
@@ -79,6 +152,7 @@ The user's message follows.
 type ChatReply struct {
 	Reply   string `json:"reply"`
 	Session string `json:"session"`
+	Model   string `json:"model,omitempty"` // the model that actually answered, when the tool says
 }
 
 // chat sends one message. session continues an earlier conversation.
@@ -97,6 +171,7 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 	if cmdline == "" || cmdline == "none" {
 		return ChatReply{}, fail("daybook config set chat_cmd '"+defaultChatCmd+"'", "the chat box is turned off.")
 	}
+	cmdline = fillChoices(cmdline, cfg)
 	input := message
 	if sessionRe.MatchString(session) {
 		cmdline += " --resume " + session
@@ -137,16 +212,24 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 	}
 
 	var doc struct {
-		Result  string `json:"result"`
-		Session string `json:"session_id"`
-		IsError bool   `json:"is_error"`
+		Result  string         `json:"result"`
+		Session string         `json:"session_id"`
+		IsError bool           `json:"is_error"`
+		Usage   map[string]any `json:"modelUsage"`
 	}
 	text := strings.TrimSpace(out.String())
 	if json.Unmarshal(out.Bytes(), &doc) == nil && (doc.Result != "" || doc.Session != "") {
 		if doc.IsError || runErr != nil {
 			return ChatReply{}, fail("check the AI command with `daybook doctor --model`", "the assistant could not answer: %s", cut(doc.Result, 300))
 		}
-		return ChatReply{Reply: strings.TrimSpace(doc.Result), Session: doc.Session}, nil
+		used := ""
+		for m := range doc.Usage {
+			// The main model, not a small helper the tool may have called.
+			if used == "" || !strings.Contains(m, "haiku") {
+				used = m
+			}
+		}
+		return ChatReply{Reply: strings.TrimSpace(doc.Result), Session: doc.Session, Model: used}, nil
 	}
 	if runErr != nil {
 		detail := strings.TrimSpace(errb.String())
@@ -167,11 +250,12 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 // running when the page is reloaded or closed, and the page shows the whole
 // conversation, and whether a turn is still running, when it comes back.
 
-// ChatMessage is one bubble: me (the user), ai (Markdown), err.
+// ChatMessage is one bubble: me (the user), ai (Markdown), err, stopped.
 type ChatMessage struct {
-	Kind string    `json:"kind"`
-	Text string    `json:"text"`
-	Time time.Time `json:"t"`
+	Kind  string    `json:"kind"`
+	Text  string    `json:"text"`
+	Time  time.Time `json:"t"`
+	Model string    `json:"model,omitempty"`
 }
 
 // ChatState is the current conversation, kept in chat.json.
@@ -220,7 +304,7 @@ func chatRoutes(mux *http.ServeMux) {
 		loadChat()
 		st := chatNow
 		chatMu.Unlock()
-		sendJSON(w, 200, st)
+		sendJSON(w, 200, map[string]any{"session": st.Session, "messages": st.Messages, "busy": st.Busy, "since": st.Since, "options": chatOptions(loadConfig())})
 	})
 
 	// Starts a turn and returns at once; the page polls GET /api/chat.
@@ -277,7 +361,7 @@ func chatRoutes(mux *http.ServeMux) {
 				if reply.Session != "" {
 					chatNow.Session = reply.Session
 				}
-				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now()})
+				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "ai", Text: reply.Reply, Time: time.Now(), Model: reply.Model})
 			}
 			saveChat()
 		}()

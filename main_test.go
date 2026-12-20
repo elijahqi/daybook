@@ -21,6 +21,8 @@ import (
 func sandbox(t *testing.T) Config {
 	t.Helper()
 	t.Setenv("DAYBOOK_HOME", t.TempDir())
+	// The repository search must never walk the developer's real home.
+	t.Setenv("HOME", t.TempDir())
 	cfg := defaultConfig()
 	cfg.Role, cfg.Host = "hub", "mac"
 	// No test may reach a real model: the daily command is replaced by each
@@ -852,5 +854,36 @@ func TestChangeLog(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(path); string(raw) != old || readHistory(path)[0].Action != "restored" {
 		t.Fatal("restore did not take")
+	}
+}
+
+func TestScanRoots(t *testing.T) {
+	sandbox(t)
+	home := os.Getenv("HOME")
+	for _, d := range []string{"Code/a/.git", "Code/group/b/.git", "Code/group/node_modules/x/.git", "Documents/c/.git", "notes/readme"} {
+		_ = os.MkdirAll(filepath.Join(home, d), 0o755)
+	}
+	got := detectScanRoots(nil)
+	if len(got) != 1 || got[0] != "~/Code" {
+		t.Fatalf("only folders holding repositories, never Documents: %v", got)
+	}
+	repos := findRepos("~/Code", nil)
+	if len(repos) != 2 {
+		t.Fatalf("two repositories, none inside node_modules: %v", repos)
+	}
+	// A repository whose history has not moved is not asked.
+	_ = os.MkdirAll(filepath.Join(home, "Code/a/.git/logs"), 0o755)
+	old := time.Now().AddDate(0, 0, -10)
+	for _, f := range []string{"Code/a/.git/logs/HEAD"} {
+		_ = os.WriteFile(filepath.Join(home, f), nil, 0o644)
+		_ = os.Chtimes(filepath.Join(home, f), old, old)
+	}
+	if movedSince(filepath.Join(home, "Code/a"), time.Now().AddDate(0, 0, -2)) {
+		t.Fatal("an untouched repository should be skipped")
+	}
+	cfg := loadConfig()
+	ensureScanRoots(&cfg)
+	if err := configSet(&cfg, "scan_roots", "~/Code", "rm"); err != nil || cfg.ScanRoots == nil || len(cfg.ScanRoots) != 0 {
+		t.Fatalf("removing the last root must leave an empty list, not a missing one: %#v %v", cfg.ScanRoots, err)
 	}
 }

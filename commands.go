@@ -215,14 +215,14 @@ func commands() []*Cmd {
 		{
 			Path:     []string{"config", "add"},
 			Summary:  "Add an entry to a list setting.",
-			Args:     []Arg{{Name: "key", Summary: "repos, exclude or disabled_sources."}, {Name: "value", Summary: "Entry to add."}},
+			Args:     []Arg{{Name: "key", Summary: "repos, exclude, scan_roots or disabled_sources."}, {Name: "value", Summary: "Entry to add."}},
 			Examples: []string{"daybook config add repos ~/work/infra", "daybook config add exclude ~/personal", "daybook config add disabled_sources lark"},
 			Run:      func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "add") },
 		},
 		{
 			Path:    []string{"config", "rm"},
 			Summary: "Remove an entry from a list setting.",
-			Args:    []Arg{{Name: "key", Summary: "repos, exclude or disabled_sources."}, {Name: "value", Summary: "Entry to remove."}},
+			Args:    []Arg{{Name: "key", Summary: "repos, exclude, scan_roots or disabled_sources."}, {Name: "value", Summary: "Entry to remove."}},
 			Run:     func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "rm") },
 		},
 		{
@@ -411,6 +411,7 @@ func cmdInit(c *Ctx) (any, string, error) {
 			cfg.SummarizerCmd = found
 		}
 	}
+	ensureScanRoots(&cfg)
 	if err := saveConfig(cfg); err != nil {
 		return nil, "", err
 	}
@@ -436,6 +437,16 @@ func cmdInit(c *Ctx) (any, string, error) {
 		"checks": checks, "warnings": warnings,
 	}
 	text := fmt.Sprintf("Daybook %s is set up as a %s named %q.\n\n%s", Version, cfg.Role, cfg.Host, renderChecks(checks))
+	res["scan_roots"] = cfg.ScanRoots
+	if len(cfg.ScanRoots) > 0 {
+		n := 0
+		for _, r := range cfg.ScanRoots {
+			n += len(findRepos(r, cfg.Exclude))
+		}
+		text += fmt.Sprintf("\nCommits are also looked for in %d repositories under %s. Change with `daybook config set scan_roots ...`.\n", n, strings.Join(cfg.ScanRoots, ", "))
+	} else {
+		text += "\nNo folders with git repositories were found in your home folder; add one with `daybook config add scan_roots <folder>`.\n"
+	}
 	if cfg.Role == "hub" {
 		res["url"] = fmt.Sprintf("http://localhost:%d", cfg.Port)
 		res["summarizer"] = cfg.SummarizerCmd
