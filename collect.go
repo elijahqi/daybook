@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -289,12 +290,19 @@ type repoInfo struct {
 	Project string
 }
 
-var repoCache = map[string]repoInfo{}
+// The web server looks repositories up from many requests at once.
+var (
+	repoCache   = map[string]repoInfo{}
+	repoCacheMu sync.Mutex
+)
 
 // repoOf resolves a directory to its repository. A worktree is named after
 // the repository it belongs to, not after its own folder.
 func repoOf(dir string) repoInfo {
-	if r, ok := repoCache[dir]; ok {
+	repoCacheMu.Lock()
+	r, ok := repoCache[dir]
+	repoCacheMu.Unlock()
+	if ok {
 		return r
 	}
 	info := repoInfo{Project: filepath.Base(dir)}
@@ -308,7 +316,9 @@ func repoOf(dir string) repoInfo {
 			}
 		}
 	}
+	repoCacheMu.Lock()
 	repoCache[dir] = info
+	repoCacheMu.Unlock()
 	return info
 }
 

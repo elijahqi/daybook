@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -66,7 +68,17 @@ type ChatReply struct {
 }
 
 // chat sends one message. session continues an earlier conversation.
+// chatLimit only catches an assistant that hangs while nobody is watching;
+// the user stops a turn with the Stop button long before that.
+const chatLimit = 2 * time.Hour
+
 func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
+	return chatCtx(context.Background(), cfg, message, session, viewing)
+}
+
+// chatCtx runs one turn; cancelling ctx stops the assistant and everything
+// it started.
+func chatCtx(parent context.Context, cfg Config, message, session, viewing string) (ChatReply, error) {
 	cmdline := strings.TrimSpace(cfg.ChatCmd)
 	if cmdline == "" || cmdline == "none" {
 		return ChatReply{}, fail("daybook config set chat_cmd '"+defaultChatCmd+"'", "the chat box is turned off.")
@@ -78,9 +90,14 @@ func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
 		input = chatPreamble(cfg, viewing) + message
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, chatLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
+	// Its own process group, so stopping it also stops the AI command and
+	// any daybook command it is running, not only the shell.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
 	// The same neutral directory the summarizer uses; sessions started here
 	// are never collected as work.
 	cmd.Dir = homeDir()
@@ -98,6 +115,12 @@ func chat(cfg Config, message, session, viewing string) (ChatReply, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	runErr := cmd.Run()
+	if errors.Is(parent.Err(), context.Canceled) {
+		return ChatReply{}, errStopped
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ChatReply{}, fail("", "the assistant was still working after %s and was stopped. Changes it had already made are kept.", chatLimit)
+	}
 
 	var doc struct {
 		Result  string `json:"result"`
@@ -146,10 +169,13 @@ type ChatState struct {
 }
 
 var (
-	chatMu  sync.Mutex
-	chatNow ChatState
-	chatRan bool // chat.json read once
+	chatMu   sync.Mutex
+	chatNow  ChatState
+	chatRan  bool               // chat.json read once
+	chatStop context.CancelFunc // stops the running turn
 )
+
+var errStopped = errors.New("stopped")
 
 func chatPath() string { return filepath.Join(homeDir(), "chat.json") }
 
@@ -211,16 +237,22 @@ func chatRoutes(mux *http.ServeMux) {
 		chatNow.Busy, chatNow.Since = true, time.Now()
 		chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "me", Text: msg, Time: time.Now()})
 		session := chatNow.Session
+		ctx, stop := context.WithCancel(context.Background())
+		chatStop = stop
 		saveChat()
 		st := chatNow
 		chatMu.Unlock()
 
 		go func() {
-			reply, err := chat(loadConfig(), msg, session, body.Date)
+			reply, err := chatCtx(ctx, loadConfig(), msg, session, body.Date)
 			chatMu.Lock()
 			defer chatMu.Unlock()
+			stop()
+			chatStop = nil
 			chatNow.Busy, chatNow.Since = false, time.Time{}
-			if err != nil {
+			if errors.Is(err, errStopped) {
+				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "stopped", Time: time.Now()})
+			} else if err != nil {
 				chatNow.Messages = append(chatNow.Messages, ChatMessage{Kind: "err", Text: err.Error(), Time: time.Now()})
 			} else {
 				if reply.Session != "" {
@@ -231,6 +263,15 @@ func chatRoutes(mux *http.ServeMux) {
 			saveChat()
 		}()
 		sendJSON(w, 200, st)
+	})
+
+	mux.HandleFunc("POST /api/chat/stop", func(w http.ResponseWriter, r *http.Request) {
+		chatMu.Lock()
+		if chatStop != nil {
+			chatStop()
+		}
+		chatMu.Unlock()
+		sendJSON(w, 200, map[string]any{"ok": true})
 	})
 
 	mux.HandleFunc("POST /api/chat/new", func(w http.ResponseWriter, r *http.Request) {

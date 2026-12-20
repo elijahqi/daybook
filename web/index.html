@@ -401,6 +401,8 @@ const EN = {
   '这一次把内容清空了。': 'The content was cleared here.',
   'AI = 自动生成；你 = 在网页上改的；助手 = 右下角对话；命令行 = 你或其他 AI 用命令改的': 'AI = generated; You = edited on this page; Assistant = the chat here; Command line = you or another AI using commands',
   '关闭': 'Close',
+  '停止': 'Stop',
+  '已停止。停止前已经做完的修改会保留。': 'Stopped. Changes made before stopping are kept.',
   '已 {0} 分钟': '{0} min so far',
   '刷新或关掉页面不会中断，回来就能看到结果。': 'Reloading or closing the page does not stop it; the answer will be here when you come back.',
   '还没有记录。从下一次生成或修改开始记录。': 'Nothing logged yet. The log starts with the next build or edit.',
@@ -1474,12 +1476,19 @@ function chatRender(st) {
   log.innerHTML = '';
   chatWelcome();
   for (const m of st.messages) {
-    chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) : esc(m.text));
+    if (m.kind === 'stopped') chatAdd('err', esc(L('已停止。停止前已经做完的修改会保留。')));
+    else chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) : esc(m.text));
   }
   if (st.busy) {
     const mins = Math.floor((Date.now() - new Date(st.since)) / 60000);
     chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）') + (mins >= 1 ? ' · ' + L('已 {0} 分钟', mins) : '') +
-      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>`);
+      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>` +
+      `<button type="button" class="btn small" id="chat-stop">${L('停止')}</button>`);
+    $('#chat-stop').onclick = async e => {
+      e.target.disabled = true;
+      try { await api('POST', '/api/chat/stop'); } catch (err) { toast(L('失败：') + err.message); }
+      chatSync();
+    };
   }
   $('#chat-hints').innerHTML = st.messages.length || st.busy ? '' : HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
   $('#chat-send').disabled = !!st.busy;
