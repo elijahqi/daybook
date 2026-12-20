@@ -8,6 +8,14 @@ One Go binary, no dependencies. A Mac is the **hub**: it collects, writes the
 reports and serves a local web page. Any other machine is a **collector** the
 hub reaches over ssh; nothing is configured there by hand.
 
+![A day's report on the local page](docs/day-light.png)
+
+| Each project's roadmap and timeline | Dark mode follows the system |
+|---|---|
+| ![Project page](docs/project.png) | ![Dark mode](docs/day-dark.png) |
+
+<sub>Screenshots use made-up demo data.</sub>
+
 ## Install
 
 On the Mac that will be the hub:
