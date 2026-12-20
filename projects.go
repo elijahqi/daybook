@@ -38,11 +38,19 @@ type ProjectDay struct {
 	Raw []string `json:"raw"`
 }
 
+// ProjectPath is where a project lives on one machine.
+type ProjectPath struct {
+	Host  string `json:"host"`
+	Path  string `json:"path"`
+	Local bool   `json:"local"` // on this machine, so it can be shown in Finder
+}
+
 // ProjectDetail is everything the project page shows.
 type ProjectDetail struct {
 	ProjectSummary
-	Roadmap  string       `json:"roadmap"`
-	Timeline []ProjectDay `json:"timeline"` // newest first
+	Paths    []ProjectPath `json:"paths"`
+	Roadmap  string        `json:"roadmap"`
+	Timeline []ProjectDay  `json:"timeline"` // newest first
 }
 
 func roadmapPath(name string) string {
@@ -170,6 +178,73 @@ func (c Config) applyNames(records []Bundle) []Bundle {
 	return records
 }
 
+// looseProject is the name time is filed under when a session belongs to
+// no repository; the page shows it translated.
+const looseProject = "(no project)"
+
+// effortName is what a session's time counts toward: its project, or
+// looseProject for work outside any repository. Hidden, excluded and
+// scratch sessions are not counted.
+func (c Config) effortName(s Session, host string) (string, bool) {
+	if inTempDir(s.Cwd) || underAny(s.Cwd, c.Exclude) {
+		return "", false
+	}
+	if n, ok := c.sessionProject(s, host); ok {
+		return n, true
+	}
+	if _, keep := c.projectName(s.Project); !keep {
+		return "", false
+	}
+	return looseProject, true
+}
+
+// projectPaths lists the folders a project was worked in, per machine:
+// the repository root where it can be resolved here, else the folder the
+// session ran in.
+func projectPaths(cfg Config, name string, dates []string) []ProjectPath {
+	seen := map[string]bool{}
+	out := []ProjectPath{}
+	add := func(host, path string) {
+		if path == "" || seen[host+"\x00"+path] {
+			return
+		}
+		seen[host+"\x00"+path] = true
+		local := host == cfg.Host
+		out = append(out, ProjectPath{Host: host, Path: path, Local: local && fileExists(path)})
+	}
+	for _, date := range dates {
+		for _, r := range readRecords(date, cfg.Host) {
+			for _, s := range r.Sessions {
+				if n, ok := cfg.sessionProject(s, r.Host); !ok || n != name {
+					continue
+				}
+				p := s.Repo
+				if p == "" {
+					p = s.Cwd
+					if r.Host == cfg.Host {
+						if root := repoOf(s.Cwd).Root; root != "" {
+							p = root
+						}
+					}
+				}
+				add(r.Host, p)
+			}
+			for _, cm := range r.Commits {
+				if n, ok := cfg.projectName(cm.Project); ok && n == name {
+					add(r.Host, cm.Repo)
+				}
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Local != out[j].Local {
+			return out[i].Local
+		}
+		return out[i].Host+out[i].Path < out[j].Host+out[j].Path
+	})
+	return out
+}
+
 // oldNames lists name and the names renamed to it, so report headings
 // written before a rename still match.
 func (c Config) oldNames(name string) []string {
@@ -234,6 +309,11 @@ func projectDetail(cfg Config, name string) (ProjectDetail, bool) {
 		d.Timeline = append(d.Timeline, *day)
 	}
 	sort.Slice(d.Timeline, func(i, j int) bool { return d.Timeline[i].Date > d.Timeline[j].Date })
+	var dates []string
+	for _, day := range d.Timeline {
+		dates = append(dates, day.Date)
+	}
+	d.Paths = projectPaths(cfg, name, dates)
 	return d, true
 }
 

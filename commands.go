@@ -974,6 +974,9 @@ func cmdProjectShow(c *Ctx) (any, string, error) {
 	if strings.TrimSpace(d.Roadmap) != "" {
 		fmt.Fprintf(&b, "\n%s\n", strings.TrimSpace(d.Roadmap))
 	}
+	for _, p := range d.Paths {
+		fmt.Fprintf(&b, "path: %s (%s)\n", p.Path, p.Host)
+	}
 	for _, day := range d.Timeline {
 		fmt.Fprintf(&b, "\n%s  (%d prompts, %d commits)\n", day.Date, day.Prompts, day.Commits)
 		for _, l := range day.Lines {

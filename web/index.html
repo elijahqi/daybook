@@ -224,6 +224,9 @@
   .md.roadmap h2 { font-size: 15px; margin: 16px 0 4px; }
   textarea.editor.short { min-height: 280px; }
   .draft-note { color: var(--warn); margin: 0 0 8px; }
+  .proj-paths { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+  .proj-paths div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .proj-paths code { overflow-wrap: anywhere; }
   .proj-fix { margin-left: auto; display: flex; gap: 6px; }
   ul.raw { margin: 4px 0 6px; padding-left: 18px; color: var(--dim); font-size: 13px; }
   ul.raw li { margin: 2px 0; overflow-wrap: anywhere; }
@@ -362,6 +365,8 @@ const EN = {
   '这是 AI 起草的版本，检查后点保存才会生效。': 'This is a draft. Review it; it is kept only when you save.',
   '这一天的日报没有单独写这个项目，下面是当天的原始记录：': 'That day\'s report has no section for this project. Here is what was recorded:',
   '改名或合并': 'Rename or merge',
+  '在 Finder 中显示': 'Show in Finder',
+  '不属于项目': 'Outside projects',
   '不再统计': 'Stop counting',
   '新的项目名。填一个已有的项目名，就会合并到那个项目。': 'New project name. Use an existing project\'s name to merge into it.',
   '已改名为 {0}': 'Renamed to {0}',
@@ -467,6 +472,7 @@ async function loadDays() {
   applyStaticText();
   $('#host').textContent = d.host + ' · ' + d.version;
   state.version = d.version;
+  state.host = d.host;
   applyAppearance(d.appearance || 'auto');
   state.projectURL = d.project;
   // Names only, for linking project headings in reports.
@@ -503,7 +509,8 @@ $('#update-banner').onclick = installUpdate;
 
 // ---- effort ----
 const fmtMin = m => m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') + 'm' : ''}`;
-const effortName = p => p.kind === 'meetings' ? L('会议') : p.kind === 'notes' ? L('手动补充') : p.project + (p.host ? ' @' + p.host : '');
+const projLabel = n => n === '(no project)' ? L('不属于项目') : n;
+const effortName = p => p.kind === 'meetings' ? L('会议') : p.kind === 'notes' ? L('手动补充') : projLabel(p.project) + (p.host ? ' @' + p.host : '');
 const effortDetail = p => {
   const parts = [L('约 {0}', fmtMin(p.minutes))];
   if (p.prompts) parts.push(L('{0} 次对话', p.prompts));
@@ -657,6 +664,10 @@ async function openAnalysis(period) {
   if (!state.analysisDays) {
     $('#view').innerHTML = `<div class="empty"><p>${L('正在统计…')}</p></div>`;
     state.analysisDays = (await api('GET', '/api/analysis')).days;
+    // Time outside any repository is keyed '(no project)'; show it translated.
+    for (const d of state.analysisDays) for (const k of ['projects', 'prompts', 'commits']) {
+      if (d[k] && '(no project)' in d[k]) { d[k][projLabel('(no project)')] = d[k]['(no project)']; delete d[k]['(no project)']; }
+    }
   }
   renderAnalysis(period || 'q:' + analysisPeriods(state.analysisDays).thisQ);
 }
@@ -1112,6 +1123,7 @@ function renderProject() {
   }).join('');
   v.innerHTML = `
     <header class="day"><h1>${esc(p.name)}</h1><span class="meta">${L('活跃 {0} 天 · {1} → {2}', p.days, p.first, p.last)} · ${L('{0} 次对话', p.prompts)} · ${L('{0} 次提交', p.commits)}</span>
+      ${(p.paths || []).length ? `<div class="proj-paths">${p.paths.map(x => `<div><code>${esc(x.path)}</code>${x.host !== state.host ? `<span class="wd">@${esc(x.host)}</span>` : ''}${x.local ? `<button class="btn small" data-act="project-reveal" data-path="${esc(x.path)}">${L('在 Finder 中显示')}</button>` : ''}</div>`).join('')}</div>` : ''}
       <span class="proj-fix"><button class="btn" data-act="project-rename">${L('改名或合并')}</button><button class="btn" data-act="project-hide">${L('不再统计')}</button></span></header>
     <h2 class="sec">${L('Roadmap')}</h2>${roadmap}
     <h2 class="sec">${L('时间线')}</h2>${timeline}`;
@@ -1175,6 +1187,10 @@ $('#view').addEventListener('click', async e => {
       } catch (err) { toast(L('失败：') + err.message); }
       return;
     }
+    case 'project-reveal':
+      try { await api('POST', `/api/project/${encodeURIComponent(state.project.name)}/reveal`, { path: t.dataset.path }); }
+      catch (err) { toast(L('失败：') + err.message); }
+      return;
     case 'project-hide': {
       const name = state.project.name;
       if (!confirm(L('不再统计 {0}？它会从项目列表、时间统计和以后的日报里消失，原始记录会保留。', name))) return;

@@ -298,6 +298,32 @@ func newServer(port int) http.Handler {
 		sendJSON(w, 200, map[string]any{"ok": true, "to": strings.TrimSpace(body.To)})
 	})
 
+	// Shows a project folder in Finder. Only a folder the project's own
+	// records name on this machine, so the page cannot open anything else.
+	mux.HandleFunc("POST /api/project/{name}/reveal", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		_ = readBody(r, &body)
+		cfg := loadConfig()
+		d, ok := projectDetail(cfg, r.PathValue("name"))
+		if !ok {
+			sendErr(w, noProject(r.PathValue("name")))
+			return
+		}
+		for _, p := range d.Paths {
+			if p.Local && p.Path == body.Path {
+				if _, err := runTool(10*time.Second, nil, "open", "-R", p.Path); err != nil {
+					sendErr(w, err)
+					return
+				}
+				sendJSON(w, 200, map[string]any{"ok": true})
+				return
+			}
+		}
+		sendErr(w, fail("", "that folder is not one of this project's folders on this machine."))
+	})
+
 	mux.HandleFunc("POST /api/project/{name}/hide", func(w http.ResponseWriter, r *http.Request) {
 		if err := hideProject(loadConfig(), r.PathValue("name"), false); err != nil {
 			sendErr(w, err)
