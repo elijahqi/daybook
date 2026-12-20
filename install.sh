@@ -3,7 +3,7 @@
 #
 # From the network (downloads the newest release):
 #
-#   curl -fsSL https://github.com/okxiaochen/daybook/releases/latest/download/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/okxiaochen/daybook/main/install.sh | sh
 #
 # From an unpacked release archive:
 #

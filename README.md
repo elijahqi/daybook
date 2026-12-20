@@ -13,7 +13,7 @@ hub reaches over ssh; nothing is configured there by hand.
 On the Mac that will be the hub:
 
 ```sh
-curl -fsSL https://github.com/okxiaochen/daybook/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/okxiaochen/daybook/main/install.sh | sh
 ```
 
 That puts `Daybook.app` in `/Applications`, links `daybook` into
