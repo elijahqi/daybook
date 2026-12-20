@@ -677,7 +677,9 @@ $('#view').addEventListener('click', async e => {
       return renderProject();
     case 'source-off':
     case 'source-on':
-      await api('PUT', '/api/config', { key: 'disabled_sources', value: el.dataset.src, op: act === 'source-off' ? 'add' : 'rm' });
+      try {
+        await api('PUT', '/api/config', { key: 'disabled_sources', value: t.dataset.src, op: t.dataset.act === 'source-off' ? 'add' : 'rm' });
+      } catch (err) { toast(L('失败：') + err.message); return; }
       return openStatus();
     case 'save-theme':
       await api('PUT', '/api/theme', { css: $('#theme-css').value });

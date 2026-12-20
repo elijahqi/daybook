@@ -247,11 +247,25 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 		add("agent skill", "off", "Claude Code on this machine has not been told about daybook", "daybook init")
 	}
 
-	if dir := filepath.Dir(selfPath()); !contains(filepath.SplitList(os.Getenv("PATH")), dir) {
-		add("path", "problem", dir+" is not on PATH, so agents cannot call `daybook` by name",
-			fmt.Sprintf(`echo 'export PATH="%s:$PATH"' >> ~/.profile   # and the rc file of the shell in use`, dir))
-	} else {
-		add("path", "ok", selfPath(), "")
+	// What matters is what an agent in a terminal gets for `daybook`: look
+	// it up on the login shell's PATH, through links, and compare.
+	self := resolved(selfPath())
+	onPath := ""
+	for _, dir := range filepath.SplitList(envValue(modelEnv(cfg), "PATH")) {
+		if p := filepath.Join(dir, "daybook"); fileExists(p) {
+			onPath = p
+			break
+		}
+	}
+	link := fmt.Sprintf(`mkdir -p ~/.local/bin && ln -sf "%s" ~/.local/bin/daybook`, self)
+	switch {
+	case onPath == "":
+		add("path", "problem", "`daybook` is not on PATH, so agents cannot call it by name",
+			link+` && echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`)
+	case resolved(onPath) != self:
+		add("path", "problem", fmt.Sprintf("`daybook` on PATH is %s, a different copy from this one (%s)", onPath, self), link)
+	default:
+		add("path", "ok", onPath, "")
 	}
 
 	if !hub {
@@ -408,4 +422,12 @@ func renderChecks(checks []Check) string {
 		}
 	}
 	return b.String()
+}
+
+// resolved follows links, so two paths to one file compare equal.
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }
