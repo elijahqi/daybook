@@ -207,8 +207,8 @@ const EN = {
   '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '项目主页': 'Project page', '更新记录': 'Release notes',
-  '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '自定义主题': 'Custom theme', '保存主题': 'Save theme', '主题已保存': 'Theme saved', '可用的变量': 'Variables a theme can set',
-  '一段 CSS，加载在内置样式之后，可以改颜色、字体、间距等任何东西。也可以让 AI 来改：对它说"把 Daybook 换成暖色调"，它会用 daybook theme 命令。清空后保存即恢复默认。': 'CSS loaded after the built-in styles: colours, fonts, spacing, anything. Or ask an AI — "give Daybook warmer colours" — and it uses the daybook theme command. Save it empty to go back to the default.',
+  '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '恢复默认外观': 'Restore the default look',
+  '想换配色或字体？直接跟右下角的 AI 助手说，比如"换成暖色调"。': 'Want other colours or fonts? Tell the assistant in the corner, for example "make it warmer".',
   '界面语言': 'Interface language', '跟随系统': 'Follow the system',
   '网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。': 'Language of this page and the menu bar. The language reports are written in is a separate setting (language) and follows the language you write in.',
   '日期': 'Days', '项目': 'Projects', '总结': 'Reviews',
@@ -433,6 +433,9 @@ $('#tab-projects').onclick = async () => {
 $('#goto').addEventListener('change', e => { if (e.target.value) openDay(e.target.value); });
 
 function clearNav() { $('#nav-status').classList.remove('on'); $('#nav-config').classList.remove('on'); }
+
+// Swaps the theme stylesheet in place, so a new theme shows without a reload.
+function reloadTheme() { $('link[href^="/theme.css"]').href = '/theme.css?' + Date.now(); }
 
 // ---- addresses ----
 // Every page has its own path, so a reload, a bookmark or the back button
@@ -677,11 +680,10 @@ $('#view').addEventListener('click', async e => {
         await api('PUT', '/api/config', { key: 'disabled_sources', value: t.dataset.src, op: t.dataset.act === 'source-off' ? 'add' : 'rm' });
       } catch (err) { toast(L('失败：') + err.message); return; }
       return openStatus();
-    case 'save-theme':
-      await api('PUT', '/api/theme', { css: $('#theme-css').value });
-      // Swap the stylesheet in place so the new theme shows without a reload.
-      $('link[href^="/theme.css"]').href = '/theme.css?' + Date.now();
-      return toast(L('主题已保存'));
+    case 'theme-reset':
+      await api('PUT', '/api/theme', { css: '' });
+      reloadTheme();
+      return openConfig();
     case 'update-check': await loadUpdate(true); return openConfig();
     case 'update-install': return installUpdate();
     case 'save-instructions':
@@ -767,11 +769,8 @@ async function openConfig() {
       <option value="light" ${th.appearance === 'light' ? 'selected' : ''}>${L('浅色')}</option>
       <option value="dark" ${th.appearance === 'dark' ? 'selected' : ''}>${L('深色')}</option>
     </select>
-    <h3 class="sub">${L('自定义主题')}</h3>
-    <p class="help">${L('一段 CSS，加载在内置样式之后，可以改颜色、字体、间距等任何东西。也可以让 AI 来改：对它说"把 Daybook 换成暖色调"，它会用 daybook theme 命令。清空后保存即恢复默认。')}</p>
-    <textarea id="theme-css" rows="6" spellcheck="false" style="font-family:ui-monospace,Menlo,monospace;font-size:12px" placeholder=":root { --accent: #8a4b2a; --accent-soft: #f4e6dc; }&#10;:root[data-dark] { --accent: #e0a37c; --accent-soft: #3a2a20; }">${esc(th.css)}</textarea>
-    <details class="help"><summary>${L('可用的变量')}</summary><pre style="white-space:pre-wrap">${esc(th.variables)}</pre></details>
-    <div class="bar" style="margin:10px 0 30px"><button class="btn primary" data-act="save-theme">${L('保存主题')}</button></div>
+    <p class="help" style="margin-top:10px">${L('想换配色或字体？直接跟右下角的 AI 助手说，比如"换成暖色调"。')}
+      ${th.css.trim() ? `<button class="btn small" data-act="theme-reset">${L('恢复默认外观')}</button>` : ''}</p>
     <h2 class="sec">${L('日报要求')}</h2>
     <p class="help">${L('用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。')}</p>
     <textarea id="instructions" rows="7" style="font-family:inherit" placeholder="${L('例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。')}">${esc(ins.instructions)}</textarea>
@@ -836,6 +835,7 @@ async function chatSend(text) {
   $('#chat-send').disabled = false;
   // The assistant may have changed anything; show the current state.
   try {
+    reloadTheme();
     await loadDays();
     if (!state.editing && !state.page) await reloadDay();
     else if (!state.editing && state.page === 'project') await openProject(state.project.name);

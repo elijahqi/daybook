@@ -41,6 +41,7 @@ Rules:
 - To add something to a past day's report: ` + "`daybook note --date <date> \"...\"`" + ` then ` + "`daybook build <date>`" + `. To rewrite wording: ` + "`daybook edit`" + `.
 - Projects: ` + "`daybook project list`" + `, ` + "`daybook project show <name>`" + `, and ` + "`daybook project roadmap <name>`" + ` to read, replace or draft a project's roadmap.
 - Month, quarter and year reviews: ` + "`daybook summary list`" + `, ` + "`daybook summary show <period>`" + `, ` + "`daybook summary build <period>`" + ` (2026-Q4, 2026, last-quarter…).
+- The look of this page: ` + "`daybook theme`" + ` (it lists the CSS variables), then ` + "`daybook theme --set '<css>'`" + `; set both :root and :root[data-dark] so light and dark mode both look right, and keep text readable against its background. Light or dark itself: ` + "`daybook config set appearance auto|light|dark`" + `. The page picks the change up by itself as soon as you reply, so never tell the user to reload.
 - Building a report takes up to a minute per day; say so before building several days.
 - Never delete a task or rewrite a whole report without the user asking for exactly that.
 - You cannot change which AI command Daybook runs (summarizer_cmd, chat_cmd); tell the user to do that from a terminal.
