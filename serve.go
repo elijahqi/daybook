@@ -88,12 +88,13 @@ func newServer(port int) http.Handler {
 	effortRoutes(mux)
 	historyRoutes(mux)
 	proposalRoutes(mux)
+	uploadRoutes(mux)
 	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		// Nothing on the page, a theme included, may reach the internet: a
 		// stylesheet could otherwise send what is on the page elsewhere.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
 		_, _ = w.Write(indexHTML)
 	}
 	// Every page address serves the same page, which then opens what the

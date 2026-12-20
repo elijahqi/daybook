@@ -255,10 +255,11 @@ func chatCtx(parent context.Context, cfg Config, message, session, viewing strin
 
 // ChatMessage is one bubble: me (the user), ai (Markdown), err, stopped.
 type ChatMessage struct {
-	Kind  string    `json:"kind"`
-	Text  string    `json:"text"`
-	Time  time.Time `json:"t"`
-	Model string    `json:"model,omitempty"`
+	Kind  string       `json:"kind"`
+	Text  string       `json:"text"`
+	Time  time.Time    `json:"t"`
+	Model string       `json:"model,omitempty"`
+	Files []Attachment `json:"files,omitempty"`
 }
 
 // ChatState is the current conversation, kept in chat.json.
@@ -351,11 +352,22 @@ func chatRoutes(mux *http.ServeMux) {
 	// Starts a turn and returns at once; the page polls GET /api/chat.
 	mux.HandleFunc("POST /api/chat", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Message string `json:"message"`
-			Date    string `json:"date"`
+			Message string       `json:"message"`
+			Date    string       `json:"date"`
+			Files   []Attachment `json:"files"`
 		}
 		err := readBody(r, &body)
 		msg := strings.TrimSpace(body.Message)
+		// Only files that were uploaded here; the names come from the server.
+		var files []Attachment
+		for _, a := range body.Files {
+			if st, e := os.Stat(filepath.Join(uploadsDir(), a.File)); e == nil && uploadRe.MatchString(a.File) {
+				files = append(files, Attachment{Name: a.Name, File: a.File, Image: isImageName(a.File), Size: st.Size()})
+			}
+		}
+		if err == nil && msg == "" && len(files) > 0 {
+			msg = "(see the attached files)"
+		}
 		if err == nil && msg == "" {
 			err = usageErr("", "the message is empty.")
 		}
@@ -373,7 +385,8 @@ func chatRoutes(mux *http.ServeMux) {
 			sendErr(w, fail("", "the assistant is still working on the last message."))
 			return
 		}
-		startTurnLocked(msg, ChatMessage{Kind: "me", Text: msg, Time: time.Now()}, body.Date)
+		shown := strings.TrimSpace(body.Message)
+		startTurnLocked(msg+attachmentNote(files), ChatMessage{Kind: "me", Text: shown, Time: time.Now(), Files: files}, body.Date)
 		st := chatNow
 		chatMu.Unlock()
 		sendJSON(w, 200, st)
@@ -397,6 +410,7 @@ func chatRoutes(mux *http.ServeMux) {
 			return
 		}
 		chatNow = ChatState{Messages: []ChatMessage{}, Started: time.Now()}
+		clearUploads()
 		saveChat()
 		sendJSON(w, 200, chatNow)
 	})

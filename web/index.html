@@ -177,10 +177,6 @@
   #chat header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
   #chat header button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; padding: 2px 6px; }
   #chat header button:hover { color: var(--text); }
-  #chat-opts { display: flex; gap: 8px; padding: 6px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  #chat-opts:empty, #chat-opts.off { display: none; }
-  #chat-opts select { font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
-  #chat-opts select[hidden] { display: none; }
   .msg.proposal { align-self: stretch; max-width: 100%; background: var(--panel); border: 1px solid var(--accent); }
   .msg.proposal .why { font-weight: 600; margin-bottom: 4px; }
   .msg.proposal pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: var(--bg); padding: 6px 8px; border-radius: 6px; margin: 4px 0; max-height: 220px; overflow: auto; }
@@ -201,8 +197,34 @@
   #chat-hints { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
   #chat-hints button { border: 1px solid var(--line); background: none; color: var(--dim); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer; }
   #chat-hints button:hover { color: var(--text); border-color: var(--dim); }
-  #chat-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; }
-  #chat-form textarea { font-family: inherit; padding: 8px 10px; resize: none; }
+  #chat-form { margin: 8px 10px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 8px 8px 6px; display: flex; flex-direction: column; gap: 4px; }
+  #chat-form:focus-within { border-color: var(--dim); }
+  #chat-form.drop { border-color: var(--accent); border-style: dashed; }
+  #chat-form textarea { font: inherit; font-size: 14px; border: 0; outline: 0; background: none; color: var(--text); resize: none; padding: 4px 6px; max-height: 180px; width: 100%; box-sizing: border-box; }
+  .ctools { display: flex; align-items: center; gap: 2px; }
+  .ctools .grow { flex: 1; }
+  .ctools .ic, .ctools .pill { border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; border-radius: 8px; display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; }
+  .ctools .ic:hover, .ctools .pill:hover, .pick.open .pill { color: var(--text); background: rgba(127,127,127,.14); }
+  .pick { position: relative; }
+  .pick[hidden] { display: none; }
+  .pick .menu { position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 150px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.25); padding: 4px; z-index: 5; }
+  .pick .menu button { display: flex; width: 100%; justify-content: space-between; gap: 12px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; padding: 6px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  .pick .menu button:hover { background: rgba(127,127,127,.14); }
+  .pick .menu button.on::after { content: "✓"; color: var(--accent); }
+  .ctools .send { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--accent); color: var(--bg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .ctools .send:disabled { opacity: .35; cursor: default; }
+  .ctools .send .i-stop, .ctools .send.busy .i-send { display: none; }
+  .ctools .send.busy .i-stop { display: block; }
+  #chat-files { display: flex; flex-wrap: wrap; gap: 6px; }
+  #chat-files:empty { display: none; }
+  .att { position: relative; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; color: var(--dim); max-width: 180px; }
+  .att img { width: 56px; height: 56px; object-fit: cover; border-radius: 7px; display: block; }
+  .att .fname { padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .att .x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); font-size: 12px; line-height: 18px; padding: 0; cursor: pointer; }
+  .att.up { opacity: .5; }
+  .msg .files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .msg .files img { max-width: 160px; max-height: 120px; border-radius: 8px; display: block; }
+  .msg .files a { color: inherit; font-size: 12px; text-decoration: underline; }
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
   .toast.show { opacity: 1; }
   table { width: 100%; border-collapse: collapse; }
@@ -300,10 +322,19 @@ darkQuery.addEventListener('change', () => applyAppearance());
 <button id="chat-open"></button>
 <section id="chat" hidden>
   <header><span id="chat-title"></span><span><button id="chat-new"></button><button id="chat-close">×</button></span></header>
-  <div id="chat-opts"><select id="chat-model" title=""></select><select id="chat-effort" title=""></select></div>
   <div id="chat-log"></div>
   <div id="chat-hints"></div>
-  <form id="chat-form"><textarea id="chat-input" rows="2"></textarea><button class="btn primary" id="chat-send"></button></form>
+  <form id="chat-form">
+    <div id="chat-files"></div>
+    <textarea id="chat-input" rows="2"></textarea>
+    <div class="ctools">
+      <button type="button" class="ic" id="chat-attach"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></button><input type="file" id="chat-file" multiple hidden>
+      <div class="pick" id="pick-model"><button type="button" class="pill"><svg viewBox="0 0 20 20" width="15" height="15"><path d="M10 2v16M2 10h16M4.3 4.3l11.4 11.4M15.7 4.3 4.3 15.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg><span></span><svg viewBox="0 0 20 20" width="12" height="12"><path d="m6 8 4 4 4-4" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="menu" hidden></div></div>
+      <div class="pick" id="pick-effort"><button type="button" class="pill"><svg viewBox="0 0 20 20" width="15" height="15"><path d="M7.5 3.5a2.5 2.5 0 0 0-2.5 2.5 2.5 2.5 0 0 0-1.5 4.3A2.8 2.8 0 0 0 6.5 15a2.5 2.5 0 0 0 3.5 1V4.3a2.5 2.5 0 0 0-2.5-.8ZM12.5 3.5A2.5 2.5 0 0 1 15 6a2.5 2.5 0 0 1 1.5 4.3 2.8 2.8 0 0 1-3 4.7 2.5 2.5 0 0 1-3.5 1" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/></svg><span></span><svg viewBox="0 0 20 20" width="12" height="12"><path d="m6 8 4 4 4-4" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="menu" hidden></div></div>
+      <span class="grow"></span>
+      <button class="send" id="chat-send"><svg class="i-send" viewBox="0 0 20 20" width="18" height="18"><path d="M10 16V4M5 9l5-5 5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="i-stop" viewBox="0 0 20 20" width="14" height="14"><rect x="4" y="4" width="12" height="12" rx="2" fill="currentColor"/></svg></button>
+    </div>
+  </form>
 </section>
 <div class="toast" id="toast"></div>
 
@@ -415,6 +446,9 @@ const EN = {
   '这一次把内容清空了。': 'The content was cleared here.',
   'AI = 自动生成；你 = 在网页上改的；助手 = 右下角对话；命令行 = 你或其他 AI 用命令改的': 'AI = generated; You = edited on this page; Assistant = the chat here; Command line = you or another AI using commands',
   '关闭': 'Close',
+  '添加图片或文件': 'Add images or files',
+  '上传失败：': 'Upload failed: ',
+  '文件还在上传': 'Still uploading',
   '已运行': 'Ran',
   '修改设置': 'Change setting',
   '现在': 'now',
@@ -432,7 +466,7 @@ const EN = {
   '输出': 'Output',
   '模型': 'Model',
   '思考': 'Effort',
-  '低': 'low', '中': 'medium', '高': 'high', '很高': 'extra high', '最高': 'max',
+  '低': 'Low', '中': 'Medium', '高': 'High', '很高': 'Extra high', '最高': 'Max',
   '之后的消息会用这个设置': 'Used from the next message on',
   '停止': 'Stop',
   '已停止。停止前已经做完的修改会保留。': 'Stopped. Changes made before stopping are kept.',
@@ -467,7 +501,7 @@ function applyStaticText() {
   $('#nav-status-text').textContent = L('来源状态'); $('#nav-config').textContent = L('设置');
   $('#chat-open').textContent = L('AI 助手'); $('#chat-title').textContent = L('AI 助手');
   if (typeof chatOptions === 'function') chatOptions();
-  $('#chat-new').textContent = L('新对话'); $('#chat-send').textContent = L('发送');
+  $('#chat-new').textContent = L('新对话'); $('#chat-send').title = L('发送'); $('#chat-attach').title = L('添加图片或文件');
   $('#search').placeholder = L('搜索所有日报…');
   $('#chat-input').placeholder = L('例如：把周三下午的评审会补进那天的日报');
 }
@@ -1516,21 +1550,16 @@ function chatRender(st) {
     if (p) { chatAdd('proposal', proposalCard(p)); continue; }
     if (m.kind === 'ran') { chatAdd('me', `<span class="help">${L('已运行')}</span> <code>${esc(m.text)}</code>`); continue; }
     if (m.kind === 'stopped') chatAdd('err', esc(L('已停止。停止前已经做完的修改会保留。')));
+    else if (m.kind === 'me') chatAdd('me', filesHTML(m.files) + esc(m.text));
     else chatAdd(m.kind, m.kind === 'ai' ? markdown(m.text || L('（没有回复内容）')) + (m.model ? `<span class="used">${esc(m.model)}</span>` : '') : esc(m.text));
   }
   if (st.busy) {
     const mins = Math.floor((Date.now() - new Date(st.since)) / 60000);
     chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）') + (mins >= 1 ? ' · ' + L('已 {0} 分钟', mins) : '') +
-      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>` +
-      `<button type="button" class="btn small" id="chat-stop">${L('停止')}</button>`);
-    $('#chat-stop').onclick = async e => {
-      e.target.disabled = true;
-      try { await api('POST', '/api/chat/stop'); } catch (err) { toast(L('失败：') + err.message); }
-      chatSync();
-    };
+      `<div class="help">${L('刷新或关掉页面不会中断，回来就能看到结果。')}</div>`);
   }
   $('#chat-hints').innerHTML = st.messages.length || st.busy ? '' : HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
-  $('#chat-send').disabled = !!st.busy;
+  chatBusy(!!st.busy);
   chatOptions(st.options);
 }
 function proposalCard(p) {
@@ -1559,23 +1588,91 @@ $('#chat-log').addEventListener('click', async e => {
   if (st && !st.busy && b.dataset.prop === 'apply') chatDone();
 });
 const EFFORT_NAME = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' };
+const modelName = v => ({ haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' })[v] || v;
+const effortLabel = v => EFFORT_NAME[v] ? L(EFFORT_NAME[v]) : v;
 function chatOptions(o) {
   if (o) chatState.opts = o; else o = chatState.opts;
   if (!o) return;
-  const fill = (el, list, cur, label) => {
-    el.innerHTML = list.map(v => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label(v))}</option>`).join('');
+  const fill = (id, list, cur, label, key) => {
+    const p = $(id);
+    p.querySelector('.pill span').textContent = label(cur);
+    p.querySelector('.menu').innerHTML = list.map(v => `<button type="button" data-key="${key}" data-v="${esc(v)}" class="${v === cur ? 'on' : ''}">${esc(label(v))}</button>`).join('');
   };
-  fill($('#chat-model'), o.models, o.model, v => L('模型') + ': ' + v);
-  fill($('#chat-effort'), o.efforts, o.effort, v => L('思考') + ': ' + (EFFORT_NAME[v] ? L(EFFORT_NAME[v]) : v));
-  $('#chat-model').hidden = !o.hasModel; $('#chat-effort').hidden = !o.hasEffort;
-  $('#chat-opts').classList.toggle('off', !o.hasModel && !o.hasEffort);
+  fill('#pick-model', o.models, o.model, modelName, 'chat_model');
+  fill('#pick-effort', o.efforts, o.effort, effortLabel, 'chat_effort');
+  $('#pick-model').hidden = !o.hasModel; $('#pick-effort').hidden = !o.hasEffort;
+  $('#pick-model .pill').title = L('模型'); $('#pick-effort .pill').title = L('思考');
 }
-for (const [id, key] of [['#chat-model', 'chat_model'], ['#chat-effort', 'chat_effort']]) {
-  $(id).addEventListener('change', async e => {
-    try { await api('PUT', '/api/config', { key, value: e.target.value }); toast(L('之后的消息会用这个设置')); }
-    catch (err) { toast(L('失败：') + err.message); chatSync(); }
-  });
+const closePicks = () => document.querySelectorAll('.pick.open').forEach(p => { p.classList.remove('open'); p.querySelector('.menu').hidden = true; });
+document.addEventListener('click', async e => {
+  const pill = e.target.closest('.pick .pill');
+  const item = e.target.closest('.pick .menu button');
+  if (pill) {
+    const p = pill.parentElement, open = !p.classList.contains('open');
+    closePicks();
+    if (open) { p.classList.add('open'); p.querySelector('.menu').hidden = false; }
+    return;
+  }
+  closePicks();
+  if (!item) return;
+  try {
+    await api('PUT', '/api/config', { key: item.dataset.key, value: item.dataset.v });
+    if (item.dataset.key === 'chat_model') chatState.opts.model = item.dataset.v; else chatState.opts.effort = item.dataset.v;
+    chatOptions();
+  } catch (err) { toast(L('失败：') + err.message); }
+});
+function chatBusy(busy) {
+  const b = $('#chat-send');
+  b.classList.toggle('busy', busy);
+  b.title = busy ? L('停止') : L('发送');
+  b.disabled = false;
 }
+// ---- attachments ----
+const pending = [];   // files uploaded for the next message
+function filesHTML(files) {
+  if (!files || !files.length) return '';
+  return `<div class="files">${files.map(f => f.image
+    ? `<a href="/uploads/${encodeURIComponent(f.file)}" target="_blank" rel="noopener"><img src="/uploads/${encodeURIComponent(f.file)}" alt="${esc(f.name)}"></a>`
+    : `<a href="/uploads/${encodeURIComponent(f.file)}">${esc(f.name)}</a>`).join('')}</div>`;
+}
+function drawPending() {
+  $('#chat-files').innerHTML = pending.map((f, i) => `<span class="att ${f.file ? '' : 'up'}" title="${esc(f.name)}">${f.image && f.preview
+    ? `<img src="${f.preview}" alt="">` : `<span class="fname">${esc(f.name)}</span>`}<button type="button" class="x" data-i="${i}">×</button></span>`).join('');
+}
+async function addFiles(list) {
+  for (const file of list) {
+    const f = { name: file.name || 'pasted.png', image: /^image\//.test(file.type) };
+    if (f.image) f.preview = URL.createObjectURL(file);
+    pending.push(f); drawPending();
+    try {
+      const r = await fetch('/api/chat/upload?name=' + encodeURIComponent(f.name), { method: 'POST', headers: { 'X-Daybook': '1' }, body: file });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      Object.assign(f, { file: j.file, name: j.name });
+    } catch (err) {
+      pending.splice(pending.indexOf(f), 1); toast(L('上传失败：') + err.message);
+    }
+    drawPending();
+  }
+}
+$('#chat-attach').onclick = () => $('#chat-file').click();
+$('#chat-file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+$('#chat-files').addEventListener('click', e => {
+  const x = e.target.closest('.x');
+  if (x) { pending.splice(+x.dataset.i, 1); drawPending(); }
+});
+$('#chat-input').addEventListener('paste', e => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+$('#chat').addEventListener('dragover', e => { e.preventDefault(); $('#chat-form').classList.add('drop'); });
+$('#chat').addEventListener('dragleave', e => { if (!$('#chat').contains(e.relatedTarget)) $('#chat-form').classList.remove('drop'); });
+$('#chat').addEventListener('drop', e => {
+  e.preventDefault(); $('#chat-form').classList.remove('drop');
+  if (e.dataTransfer?.files?.length) addFiles([...e.dataTransfer.files]);
+});
+// Grows with what is typed, up to its max height.
+$('#chat-input').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; });
 async function chatSync() {
   let st;
   try { st = await api('GET', '/api/chat'); } catch (_) { return; }
@@ -1601,11 +1698,15 @@ async function chatReset() {
   try { chatRender(await api('POST', '/api/chat/new')); } catch (e) { toast(L('失败：') + e.message); }
 }
 async function chatSend(text) {
-  if (chatState.busy || !text.trim()) return;
+  if (chatState.busy) return;
+  if (pending.some(f => !f.file)) { toast(L('文件还在上传')); return false; }
+  const files = pending.filter(f => f.file).map(f => ({ name: f.name, file: f.file }));
+  if (!text.trim() && !files.length) return false;
   chatState.busy = true;
   $('#chat-send').disabled = true;
-  try { await api('POST', '/api/chat', { message: text, date: state.date }); }
-  catch (e) { chatState.busy = false; $('#chat-send').disabled = false; toast(L('失败：') + e.message); return; }
+  try { await api('POST', '/api/chat', { message: text, date: state.date, files }); }
+  catch (e) { chatState.busy = false; $('#chat-send').disabled = false; toast(L('失败：') + e.message); return false; }
+  pending.length = 0; drawPending();
   chatState.busy = false;   // chatSync takes the real state from the server
   const st = await chatSync();
   if (st && !st.busy) chatDone();   // it may already have finished
@@ -1626,7 +1727,17 @@ $('#chat-hints').addEventListener('click', e => {
   if (/[:：]\s*$/.test(b.textContent)) { $('#chat-input').value = b.textContent; $('#chat-input').focus(); }
   else chatSend(b.textContent);
 });
-$('#chat-form').addEventListener('submit', e => { e.preventDefault(); const t = $('#chat-input').value; $('#chat-input').value = ''; chatSend(t); });
+$('#chat-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if ($('#chat-send').classList.contains('busy')) {   // the button is Stop while a turn runs
+    $('#chat-send').disabled = true;
+    try { await api('POST', '/api/chat/stop'); } catch (err) { toast(L('失败：') + err.message); }
+    return chatSync();
+  }
+  const t = $('#chat-input').value;
+  if (await chatSend(t) === false) return;
+  $('#chat-input').value = ''; $('#chat-input').style.height = 'auto';
+});
 $('#chat-input').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chat-form').requestSubmit(); }
 });
