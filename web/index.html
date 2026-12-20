@@ -43,20 +43,11 @@
   #brief p { margin: 6px 0; color: var(--text); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   #brief .brief-p { display: flex; justify-content: space-between; padding: 2px 0; }
   #brief .wd, .hit .wd { color: var(--dim); font-size: 12px; margin-left: 6px; }
-  .effort { margin: 14px 0 4px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; }
-  .effort summary { cursor: pointer; color: var(--dim); }
-  .effort summary b { color: var(--text); margin: 0 8px 0 4px; }
-  .effort summary .help { font-size: 12px; }
-  .effort .er { display: grid; grid-template-columns: 9em 1fr auto; gap: 10px; align-items: center; padding: 4px 0; }
-  .effort .en { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .effort .en a { color: var(--text); text-decoration: none; }
-  .effort .en a:hover { color: var(--accent); }
-  .effort .eb { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
-  .effort .eb i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
-  .effort .eb i.k-meetings { background: var(--dim); }
-  .effort .eb i.k-notes { background: var(--warn); opacity: .7; }
-  .effort .ev { color: var(--dim); font-size: 12px; white-space: nowrap; }
-  .effort p.help { margin: 8px 0 0; }
+  .md h3 .eff { margin-left: 10px; font-size: 12px; font-weight: 400; color: var(--dim); white-space: nowrap; cursor: default; }
+  .md h3 .eff i { display: inline-block; height: 5px; margin-right: 6px; vertical-align: middle; border-radius: 3px; background: var(--accent); opacity: .55; }
+  .effort-line { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; font-size: 12px; color: var(--dim); }
+  .effort-line span:first-child { color: var(--text); font-weight: 600; }
+  .effort-line .untimed { font-style: italic; }
   a.hit { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
   a.hit:hover .hit-head b { color: var(--accent); }
   .hit-line { color: var(--dim); font-size: 14px; margin-top: 4px; }
@@ -259,7 +250,8 @@ const EN = {
  '{0} 天': '{0} days', '第 {0} 周': 'Week {0}',
  '投入': 'Time', '约 {0}': '~{0}', '会议': 'Meetings', '手动补充': 'Your notes', '{0} 个': '{0}', '{0} 条写了时长': '{0} with a duration',
   '按对话和提交的时间估算，会议按日历时长': 'estimated from when prompts and commits happened; meetings from the calendar',
-  '另有 {0} 条补充没写时长，没有计入。补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。': '{0} notes say no duration and are not counted. Write one in the note ("design review 1h", "research 40 min") and it is.',
+  '补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。': 'Write a duration in a note ("design review 1h", "research 40 min") and it is counted.',
+  '投入约 {0}': '~{0} in all', '{0} 条补充未计时': '{0} notes untimed',
   '搜索所有日报…': 'Search all reports…', '搜索': 'Search', '{0} 天提到"{1}"': '{0} days mention "{1}"', '{0} 处': '{0} matches', '没有日报提到"{0}"。': 'No report mentions "{0}".',
   '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
@@ -462,21 +454,37 @@ const effortDetail = p => {
   if (p.kind === 'notes') parts.push(L('{0} 条写了时长', p.items));
   return parts.join(' · ');
 };
-function effortBlock(e) {
-  if (!e || !e.projects.length) return '';
+// Time sits where the work is described: next to each project's heading in
+// the report. What the report has no heading for — meetings, timed notes,
+// a project the report did not mention — goes in one line under the title,
+// with the day's total.
+function annotateEffort(root, e) {
+  const meta = root.querySelector('.effort-line');
+  if (meta) meta.remove();
+  if (!e || !e.projects.length) return;
   const max = Math.max(...e.projects.map(p => p.minutes), 1);
-  return `<details class="effort" ${localStorage.getItem('daybook-effort') === 'closed' ? '' : 'open'}>
-    <summary>${L('投入')} <b>${L('约 {0}', fmtMin(e.minutes))}</b><span class="help">${L('按对话和提交的时间估算，会议按日历时长')}</span></summary>
-    ${e.projects.map(p => `<div class="er">
-      <span class="en">${p.kind === 'work' && !p.host ? `<a href="/project/${encodeURIComponent(p.project)}" data-plink="${esc(p.project)}">${esc(effortName(p))}</a>` : esc(effortName(p))}</span>
-      <span class="eb"><i class="k-${p.kind}" style="width:${Math.max(2, Math.round(100 * p.minutes / max))}%"></i></span>
-      <span class="ev">${effortDetail(p)}</span></div>`).join('')}
-    ${e.untimed ? `<p class="help">${L('另有 {0} 条补充没写时长，没有计入。补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。', e.untimed)}</p>` : ''}
-  </details>`;
+  const used = new Set();
+  root.querySelectorAll('.md h3').forEach(h => {
+    h.querySelectorAll('.eff').forEach(x => x.remove());
+    const text = headingText(h).toLowerCase();
+    const p = e.projects.find(p => p.kind === 'work' && !used.has(p) && (p.project + (p.host ? ' @' + p.host : '')).toLowerCase() === text);
+    if (!p) return;
+    used.add(p);
+    const tag = document.createElement('span');
+    tag.className = 'eff';
+    tag.title = effortDetail(p);
+    tag.innerHTML = `<i style="width:${Math.max(4, Math.round(48 * p.minutes / max))}px"></i>${esc(L('约 {0}', fmtMin(p.minutes)))}`;
+    h.append(tag);
+  });
+  const rest = e.projects.filter(p => !used.has(p));
+  const line = document.createElement('div');
+  line.className = 'effort-line';
+  line.innerHTML = `<span title="${esc(L('按对话和提交的时间估算，会议按日历时长'))}">${L('投入约 {0}', fmtMin(e.minutes))}</span>` +
+    rest.map(p => `<span title="${esc(effortDetail(p))}">${esc(effortName(p))} ${fmtMin(p.minutes)}</span>`).join('') +
+    (e.untimed ? `<span class="untimed" title="${esc(L('补充时写上时长（比如"评审会 1h""调研 40 分钟"）就会算进来。'))}">${L('{0} 条补充未计时', e.untimed)}</span>` : '');
+  const anchor = root.querySelector('.chips');
+  if (anchor) anchor.after(line);
 }
-document.addEventListener('toggle', e => {
-  if (e.target.classList && e.target.classList.contains('effort')) localStorage.setItem('daybook-effort', e.target.open ? 'open' : 'closed');
-}, true);
 
 // ---- search ----
 let searchTimer;
@@ -661,17 +669,19 @@ const themeChip = active => t => {
 // Headings in a report that name a known project link to its page. The
 // report is free text from a model, so this matches names rather than
 // relying on the model to write links; "name @host" counts as the project.
+// A heading's own words, without the time added next to it.
+const headingText = h => [...h.childNodes].filter(n => !(n.classList && n.classList.contains('eff'))).map(n => n.textContent).join('').trim();
 function linkProjects(root) {
   const names = new Map((state.projectNames || []).map(n => [n.toLowerCase(), n]));
   root.querySelectorAll('.md h3').forEach(h => {
-    const name = names.get(h.textContent.split(' @')[0].trim().toLowerCase());
+    const name = names.get(headingText(h).split(' @')[0].trim().toLowerCase());
     if (!name || h.querySelector('a')) return;
     const a = document.createElement('a');
     a.href = '/project/' + encodeURIComponent(name);
     a.dataset.plink = name;
     a.title = L('打开项目页');
-    a.append(...h.childNodes);
-    h.append(a);
+    a.append(...[...h.childNodes].filter(n => !(n.classList && n.classList.contains('eff'))));
+    h.prepend(a);
   });
 }
 
@@ -766,12 +776,12 @@ function renderDay() {
       <div class="addrow"><input type="text" id="note" placeholder="${L('补充一条素材：开了什么会、做了什么不在电脑上的事…回车添加')}"></div>
       ${pendingNotes(d)}
       <div class="chips">${chips}</div>
-      ${effortBlock(d.effort)}
       <div class="tabs"><button data-tab="report" class="${state.tab === 'report' ? 'on' : ''}">${L('日报')}</button>
         <button data-tab="material" class="${state.tab === 'material' ? 'on' : ''}">${L('素材')}</button></div>`}
     ${body}`;
   if (state.editing) $('#editor').focus();
   linkProjects(v);
+  if (!state.editing && state.tab !== 'material') annotateEffort(v, d.effort);
 }
 
 async function build(force) {
