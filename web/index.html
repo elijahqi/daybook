@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Daybook</title>
 <style>
   :root {
@@ -171,8 +171,8 @@
   .pending-item .x:hover { color: var(--warn); }
   .goto { display: block; padding: 0 18px 10px; font-size: 12px; color: var(--dim); }
   .goto input { display: block; width: 100%; margin-top: 4px; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  #chat-open { position: fixed; right: 22px; bottom: 22px; border: 0; border-radius: 99px; padding: 10px 18px; background: var(--accent); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
-  #chat { position: fixed; right: 22px; bottom: 22px; width: 400px; max-width: calc(100vw - 24px); height: 560px; max-height: calc(100vh - 44px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.22); overflow: hidden; }
+  #chat-open { position: fixed; z-index: 20; right: 22px; bottom: 22px; border: 0; border-radius: 99px; padding: 10px 18px; background: var(--accent); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+  #chat { position: fixed; z-index: 30; right: 22px; bottom: 22px; width: 400px; max-width: calc(100vw - 24px); height: 560px; max-height: calc(100vh - 44px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.22); overflow: hidden; }
   #chat[hidden], #chat-open[hidden] { display: none; }
   #chat header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
   #chat header button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; padding: 2px 6px; }
@@ -236,14 +236,40 @@
   .fix { font: 12px ui-monospace, Menlo, monospace; color: var(--dim); margin-top: 3px; word-break: break-all; }
   .help { color: var(--dim); font-size: 12px; }
   td input[type=text] { padding: 6px 9px; font-size: 13px; }
-  @media (max-width: 720px) {
-    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    aside { border-right: 0; border-bottom: 1px solid var(--line); }
-    nav.days { display: flex; overflow-x: auto; flex: none; }
-    nav.days button { width: auto; white-space: nowrap; gap: 6px; }
-    .side-foot { grid-auto-flow: column; }
-    .wrap { padding: 20px 18px 60px; }
+  /* Tablets and phones: the sidebar becomes a drawer opened from a top bar. */
+  #topbar { display: none; }
+  #scrim { display: none; }
+  @media (max-width: 900px) {
+    html, body { height: 100dvh; }
+    body { grid-template-columns: 1fr; }
+    aside { position: fixed; z-index: 40; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); transform: translateX(-105%); transition: transform .22s ease; box-shadow: 0 0 40px rgba(0,0,0,.3); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+    body.drawer aside { transform: none; }
+    body.drawer #scrim { display: block; position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.35); }
+    #topbar { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 10; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: var(--bg); border-bottom: 1px solid var(--line); }
+    #topbar button { border: 0; background: none; color: var(--text); font-size: 22px; line-height: 1; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+    #topbar span { font-weight: 650; }
+    .wrap { padding: 20px 20px 90px; }
+    /* iOS zooms into fields with text under 16px. */
+    input, textarea, select, #chat-form textarea { font-size: 16px !important; }
   }
+  @media (max-width: 640px) {
+    .wrap { padding: 16px 14px 90px; }
+    header.day { gap: 6px; }
+    header.day h1 { font-size: 24px; }
+    .proj-fix { margin-left: 0; }
+    table { display: block; overflow-x: auto; }
+    .share .row { grid-template-columns: 7em 1fr 5.5em; gap: 8px; }
+    .quarters .qrow { grid-template-columns: 4.5em 1fr 8em; gap: 8px; }
+    #chat { inset: 0; right: 0; bottom: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+    #chat-open { right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); }
+    .hist-card { width: 100vw; height: 100dvh; border-radius: 0; }
+    .hist-head .help { display: none; }
+    .hist-body { flex-direction: column; }
+    .hist-list { width: auto; max-height: 38%; border-right: 0; border-bottom: 1px solid var(--line); }
+    .msg { max-width: 94%; }
+  }
+  /* No hover on touch screens: the day preview card would only get in the way. */
+  @media (hover: none) { #brief { display: none !important; } }
   .side-tabs { display: flex; gap: 4px; padding: 0 12px 10px; }
   .side-tabs button { flex: 1; border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 5px 0; border-radius: 7px; cursor: pointer; }
   .side-tabs button.on { background: var(--line); color: var(--text); font-weight: 600; }
@@ -319,7 +345,8 @@ darkQuery.addEventListener('change', () => applyAppearance());
     <button id="nav-config"></button>
   </div>
 </aside>
-<main><div class="wrap" id="view"></div></main>
+<div id="scrim"></div>
+<main><div id="topbar"><button id="menu-btn" aria-label="Menu">☰</button><span>Daybook</span></div><div class="wrap" id="view"></div></main>
 <div id="brief" hidden></div>
 <div id="hist" hidden></div>
 <button id="chat-open"></button>
@@ -1001,7 +1028,6 @@ const dayRow = d => `<button data-date="${d.date}" class="${d.date === state.dat
 
 function dayList() {
   // A narrow screen shows the days as one row; groups do not fit there.
-  if (matchMedia('(max-width: 720px)').matches) return state.days.map(dayRow).join('');
   const thisYear = state.today.slice(0, 4), thisMonth = state.today.slice(0, 7);
   const byKey = (list, f) => list.reduce((m, d) => { const k = f(d); (m[k] = m[k] || []).push(d); return m; }, {});
   const header = (key, dflt, cls, label, count) => {
@@ -1115,6 +1141,7 @@ function linkProjects(root) {
 // /status, /settings. "/" is today.
 let routing = false;
 function go(path) {
+  document.body.classList.remove('drawer');   // a choice in the drawer closes it
   if (routing || location.pathname === path) return;
   history.pushState(null, '', path);
 }
@@ -1566,6 +1593,8 @@ $('#view').addEventListener('change', async e => {
     openConfig();
   } catch (err) { toast(L('失败：') + err.message); }
 });
+$('#menu-btn').onclick = () => document.body.classList.add('drawer');
+$('#scrim').onclick = () => document.body.classList.remove('drawer');
 $('#nav-status').onclick = openStatus;
 $('#nav-config').onclick = openConfig;
 
