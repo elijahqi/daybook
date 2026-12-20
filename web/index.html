@@ -62,6 +62,10 @@
   .md h1 { display: none; }
   .md h2 { font-size: 17px; margin: 28px 0 8px; }
   .md h3 { font-size: 15px; margin: 18px 0 4px; color: var(--accent); }
+  .md h3 a { color: inherit; text-decoration: none; }
+  .md h3 a:hover { text-decoration: underline; }
+  .md h3 a::after { content: ' →'; opacity: 0; transition: opacity .15s; }
+  .md h3 a:hover::after { opacity: .7; }
   .md p { margin: 8px 0; }
   .md ul { margin: 6px 0; padding-left: 22px; }
   .md li { margin: 3px 0; }
@@ -218,6 +222,8 @@ const EN = {
   '忽略': 'Ignore', '恢复': 'Turn back on', '已忽略，不再检查': 'Ignored; not checked or collected',
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '项目主页': 'Project page', '更新记录': 'Release notes',
+ '打开项目页': 'Open the project page',
+  '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
   '帮我做一个新主题：': 'Make me a new theme: ', '删除主题「{0}」？': 'Delete the theme "{0}"?',
   '点一下就切换。想要别的配色或字体，点"新主题"，或直接跟右下角的 AI 助手说，比如"做一个薄荷绿的主题"。': 'Click one to switch. For other colours or fonts, click "New theme" or tell the assistant in the corner, for example "make a mint green theme".',
@@ -374,6 +380,11 @@ async function loadDays() {
   state.version = d.version;
   applyAppearance(d.appearance || 'auto');
   state.projectURL = d.project;
+  // Names only, for linking project headings in reports.
+  api('GET', '/api/projects').then(p => {
+    state.projectNames = p.projects.map(x => x.name);
+    if (!state.page && !state.editing && $('#view .md')) linkProjects($('#view'));
+  }).catch(() => {});
   if (!state.date) state.date = (d.days.find(x => x.report) || d.days[0]).date;
   renderSide();
 }
@@ -460,6 +471,23 @@ const themeChip = active => t => {
     <span class="tname">${esc(name)}</span>
     ${t.builtin ? '' : `<span class="rm" data-act="theme-rm" data-id="${esc(t.id)}" data-name="${esc(name)}" title="${L('删除')}">×</span>`}</button>`;
 };
+
+// Headings in a report that name a known project link to its page. The
+// report is free text from a model, so this matches names rather than
+// relying on the model to write links; "name @host" counts as the project.
+function linkProjects(root) {
+  const names = new Map((state.projectNames || []).map(n => [n.toLowerCase(), n]));
+  root.querySelectorAll('.md h3').forEach(h => {
+    const name = names.get(h.textContent.split(' @')[0].trim().toLowerCase());
+    if (!name || h.querySelector('a')) return;
+    const a = document.createElement('a');
+    a.href = '/project/' + encodeURIComponent(name);
+    a.dataset.plink = name;
+    a.title = L('打开项目页');
+    a.append(...h.childNodes);
+    h.append(a);
+  });
+}
 
 // ---- addresses ----
 // Every page has its own path, so a reload, a bookmark or the back button
@@ -549,6 +577,7 @@ function renderDay() {
         <button data-tab="material" class="${state.tab === 'material' ? 'on' : ''}">${L('素材')}</button></div>`}
     ${body}`;
   if (state.editing) $('#editor').focus();
+  linkProjects(v);
 }
 
 async function build(force) {
@@ -648,6 +677,8 @@ function renderProject() {
 }
 
 $('#view').addEventListener('click', async e => {
+  const plink = e.target.closest('[data-plink]');
+  if (plink && !e.metaKey && !e.ctrlKey) { e.preventDefault(); await $('#tab-projects').onclick(); return openProject(plink.dataset.plink); }
   const link = e.target.closest('[data-goto]');
   if (link) { e.preventDefault(); state.side = 'days'; return openDay(link.dataset.goto); }
   const t = e.target.closest('[data-act],[data-tab]');
@@ -714,6 +745,11 @@ $('#view').addEventListener('click', async e => {
       try { await api('DELETE', '/api/themes/' + encodeURIComponent(t.dataset.id)); } catch (err) { toast(L('失败：') + err.message); return; }
       reloadTheme();
       return openConfig();
+    case 'feedback':
+      $('#chat-open').click();
+      $('#chat-input').value = L('反馈问题或建议：');
+      $('#chat-input').focus();
+      return;
     case 'theme-new':
       $('#chat-open').click();
       $('#chat-input').value = L('帮我做一个新主题：');
@@ -789,6 +825,7 @@ async function openConfig() {
     <div class="bar" style="margin-top:6px"><button class="btn" data-act="update-check">${L('检查更新')}</button>
       <a class="btn" href="${esc(state.projectURL)}" target="_blank" rel="noopener">${L('项目主页')}</a>
       <a class="btn" href="${esc(state.projectURL)}/releases" target="_blank" rel="noopener">${L('更新记录')}</a>
+      <button class="btn" data-act="feedback">${L('反馈问题或建议')}</button>
       ${u.available ? `<button class="btn primary" data-act="update-install">${L('更新到 {0}', esc(u.latest))}</button>` : ''}</div>
     ${u.available && u.notes ? `<div class="md notes">${markdown(u.notes)}</div>` : ''}
     <h2 class="sec">${L('界面语言')}</h2>
@@ -836,7 +873,7 @@ $('#nav-config').onclick = openConfig;
 
 // ---- chat ----
 const chatState = { session: '', busy: false };
-const HINTS = ['补一下前三天的日报', '昨天我做了什么？', '加个 to do：', '把这篇日报改得更简短'];
+const HINTS = ['补一下前三天的日报', '昨天我做了什么？', '加个 to do：', '把这篇日报改得更简短', '反馈问题或建议：'];
 function chatAdd(kind, html) {
   const el = document.createElement('div');
   el.className = 'msg ' + kind;

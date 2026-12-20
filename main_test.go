@@ -705,3 +705,32 @@ func TestTheme(t *testing.T) {
 		t.Fatalf("migrated to %+v", got)
 	}
 }
+
+func TestIssueLink(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.Host = "secret-host"
+	cfg.Remotes = []Remote{{Name: "devbox", Target: "me@devbox.example"}}
+	if err := saveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	u, body := issueURL(cfg, "bug", "Lark events missing", "They stopped on Monday.")
+	if !strings.HasPrefix(u, "https://github.com/"+defaultUpdateRepo+"/issues/new?") {
+		t.Fatalf("url %s", u)
+	}
+	for _, leak := range []string{"secret-host", "devbox", home} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("the report contains %q:\n%s", leak, body)
+		}
+	}
+	if !strings.Contains(body, "They stopped on Monday.") || !strings.Contains(body, "Checks:") {
+		t.Fatalf("body:\n%s", body)
+	}
+	if !strings.Contains(u, "Bug%3A+Lark") {
+		t.Fatalf("title not prefixed: %s", u)
+	}
+	_, idea := issueURL(cfg, "idea", "", "A weekly report.")
+	if strings.Contains(idea, "Checks:") || !strings.Contains(idea, Version) {
+		t.Fatalf("an idea should carry only the version:\n%s", idea)
+	}
+}

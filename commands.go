@@ -366,6 +366,7 @@ func commands() []*Cmd {
 		},
 	}
 	all = append(all, themeCommands()...)
+	all = append(all, issueCommand())
 	return all
 }
 
