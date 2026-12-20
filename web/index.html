@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daybook</title>
+<style>
+  :root {
+    --bg: #fbfaf8; --panel: #f3f1ed; --line: #e3dfd8; --text: #24221f; --dim: #7a756c;
+    --accent: #2f6f5e; --accent-soft: #e2efea; --warn: #b4541f; --warn-soft: #fbeadf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1a18; --panel: #232220; --line: #35332f; --text: #e9e5de; --dim: #98928a;
+      --accent: #7fc4ae; --accent-soft: #24362f; --warn: #e8a070; --warn-soft: #3a2a1f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 220px 1fr; grid-template-rows: 100%;
+  }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .brand { padding: 18px 18px 10px; font-weight: 650; font-size: 17px; letter-spacing: .2px; }
+  .brand small { display: block; font-weight: 400; font-size: 12px; color: var(--dim); }
+  nav.days { overflow-y: auto; flex: 1; padding: 4px 8px; }
+  nav.days button {
+    display: flex; justify-content: space-between; align-items: center; width: 100%;
+    padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: inherit;
+    font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; text-align: left;
+  }
+  nav.days button:hover { background: var(--line); }
+  nav.days button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  nav.days .wd { color: var(--dim); font-size: 12px; font-weight: 400; }
+  nav.days .none { opacity: .45; }
+  .side-foot { border-top: 1px solid var(--line); padding: 8px; display: grid; gap: 2px; }
+  .side-foot button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 6px 10px; text-align: left; border-radius: 7px; cursor: pointer; }
+  .side-foot button:hover, .side-foot button.on { background: var(--line); color: var(--text); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: middle; }
+
+  main { overflow-y: auto; min-width: 0; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 28px 32px 80px; }
+  header.day { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  header.day h1 { margin: 0; font-size: 24px; font-variant-numeric: tabular-nums; }
+  header.day .meta { color: var(--dim); font-size: 13px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 22px; }
+  button.btn {
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px;
+    padding: 5px 12px; border-radius: 7px; cursor: pointer;
+  }
+  button.btn:hover { border-color: var(--dim); }
+  button.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  button.btn:disabled { opacity: .5; cursor: default; }
+  .tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+  .tabs button { border: 0; background: none; font: inherit; color: var(--dim); padding: 6px 0; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tabs button.on { color: var(--text); border-color: var(--accent); font-weight: 600; }
+
+  .md h1 { display: none; }
+  .md h2 { font-size: 17px; margin: 28px 0 8px; }
+  .md h3 { font-size: 15px; margin: 18px 0 4px; color: var(--accent); }
+  .md p { margin: 8px 0; }
+  .md ul { margin: 6px 0; padding-left: 22px; }
+  .md li { margin: 3px 0; }
+  .md code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .md a { color: var(--accent); }
+  textarea, input[type=text] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; padding: 12px;
+  }
+  textarea:focus, input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  textarea.editor { min-height: 60vh; resize: vertical; }
+  pre.material { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; color: var(--dim); margin: 0; }
+  .empty { color: var(--dim); padding: 40px 0; text-align: center; }
+  .empty p { margin: 4px 0 16px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chip { background: var(--panel); border-radius: 99px; padding: 2px 10px; font-size: 12px; color: var(--dim); }
+  .addrow { display: flex; gap: 8px; margin: 0 0 22px; }
+  .addrow input { font-family: inherit; padding: 8px 12px; }
+  .pending { border: 1px solid var(--line); border-radius: 8px; margin: -10px 0 22px; overflow: hidden; }
+  .pending-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; background: var(--panel); font-size: 12px; color: var(--dim); }
+  .pending-head .btn { padding: 2px 10px; font-size: 12px; }
+  .pending-item { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-top: 1px solid var(--line); font-size: 14px; }
+  .pending-item .x { border: 0; background: none; color: var(--dim); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 4px; }
+  .pending-item .x:hover { color: var(--warn); }
+  .goto { display: block; padding: 0 18px 10px; font-size: 12px; color: var(--dim); }
+  .goto input { display: block; width: 100%; margin-top: 4px; padding: 4px 6px; font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  #chat-open { position: fixed; right: 22px; bottom: 22px; border: 0; border-radius: 99px; padding: 10px 18px; background: var(--accent); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+  #chat { position: fixed; right: 22px; bottom: 22px; width: 400px; max-width: calc(100vw - 24px); height: 560px; max-height: calc(100vh - 44px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.22); overflow: hidden; }
+  #chat[hidden], #chat-open[hidden] { display: none; }
+  #chat header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+  #chat header button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; padding: 2px 6px; }
+  #chat header button:hover { color: var(--text); }
+  #chat-close { font-size: 18px !important; line-height: 1; }
+  #chat-log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 88%; padding: 8px 12px; border-radius: 12px; font-size: 14px; line-height: 1.55; word-break: break-word; }
+  .msg.me { align-self: flex-end; background: var(--accent); color: var(--bg); white-space: pre-wrap; }
+  .msg.ai { align-self: flex-start; background: var(--panel); }
+  .msg.ai p { margin: 4px 0; } .msg.ai ul { margin: 4px 0; padding-left: 18px; } .msg.ai h2, .msg.ai h3 { font-size: 14px; margin: 6px 0 2px; }
+  .msg.err { align-self: flex-start; background: var(--warn-soft); color: var(--warn); }
+  .msg.wait { align-self: flex-start; color: var(--dim); background: none; padding-left: 0; }
+  #chat-hints { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
+  #chat-hints button { border: 1px solid var(--line); background: none; color: var(--dim); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer; }
+  #chat-hints button:hover { color: var(--text); border-color: var(--dim); }
+  #chat-form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); align-items: flex-end; }
+  #chat-form textarea { font-family: inherit; padding: 8px 10px; resize: none; }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
+  .toast.show { opacity: 1; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.k { white-space: nowrap; font-weight: 600; width: 1%; }
+  .state { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .state.off { background: var(--panel); color: var(--dim); }
+  .state.problem { background: var(--warn-soft); color: var(--warn); }
+  .fix { font: 12px ui-monospace, Menlo, monospace; color: var(--dim); margin-top: 3px; word-break: break-all; }
+  .help { color: var(--dim); font-size: 12px; }
+  td input[type=text] { padding: 6px 9px; font-size: 13px; }
+  @media (max-width: 720px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    nav.days { display: flex; overflow-x: auto; flex: none; }
+    nav.days button { width: auto; white-space: nowrap; gap: 6px; }
+    .side-foot { grid-auto-flow: column; }
+    .wrap { padding: 20px 18px 60px; }
+  }
+  .side-tabs { display: flex; gap: 4px; padding: 0 12px 10px; }
+  .side-tabs button { flex: 1; border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 5px 0; border-radius: 7px; cursor: pointer; }
+  .side-tabs button.on { background: var(--line); color: var(--text); font-weight: 600; }
+  .goto[hidden] { display: none; }
+  .side-tabs button { white-space: nowrap; }
+  nav.days button.k-quarter { padding-left: 20px; }
+  nav.days button.k-month { padding-left: 30px; font-size: 13px; }
+  select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; }
+  #update-banner { margin: 0 8px 8px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
+  #update-banner[hidden] { display: none; }
+  .md.notes { border-left: 3px solid var(--line); padding-left: 14px; margin-top: 12px; font-size: 14px; }
+  .side-empty { padding: 10px; color: var(--dim); font-size: 12px; }
+  nav.days .pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-right: 8px; }
+  h2.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 30px 0 10px; font-weight: 600; }
+  .md.roadmap h2 { font-size: 15px; margin: 16px 0 4px; }
+  textarea.editor.short { min-height: 280px; }
+  .draft-note { color: var(--warn); margin: 0 0 8px; }
+  .tl-day { border-top: 1px solid var(--line); padding: 14px 0 6px; }
+  .tl-head { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+  .tl-head a { color: var(--text); font-weight: 600; text-decoration: none; }
+  .tl-head a:hover { color: var(--accent); }
+  .tl-bar { flex: 0 0 90px; height: 5px; background: var(--panel); border-radius: 99px; overflow: hidden; }
+  .tl-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .tl-day .md ul { margin: 6px 0; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">Daybook<small id="host"></small></div>
+  <div class="side-tabs"><button id="tab-days" class="on"></button><button id="tab-projects"></button><button id="tab-summaries"></button></div>
+  <label class="goto" id="goto-wrap"><span id="goto-label"></span><input type="date" id="goto"></label>
+  <nav class="days" id="days"></nav>
+  <button id="update-banner" hidden></button>
+  <div class="side-foot">
+    <button id="nav-status"><span id="nav-status-text"></span><span id="status-dot"></span></button>
+    <button id="nav-config"></button>
+  </div>
+</aside>
+<main><div class="wrap" id="view"></div></main>
+<button id="chat-open"></button>
+<section id="chat" hidden>
+  <header><span id="chat-title"></span><span><button id="chat-new"></button><button id="chat-close">×</button></span></header>
+  <div id="chat-log"></div>
+  <div id="chat-hints"></div>
+  <form id="chat-form"><textarea id="chat-input" rows="2"></textarea><button class="btn primary" id="chat-send"></button></form>
+</section>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---- language ----
+// Strings are written in Chinese in the code and looked up here for English.
+// {0}, {1} are filled in by L().
+const EN = {
+  '新版本 {0} · 点击更新': 'Version {0} is out · click to update', '版本': 'Version',
+  '当前版本 {0}': 'Installed: {0}', '已是最新版本': 'This is the newest version', '可更新到 {0}': 'Version {0} is available',
+  '检查更新': 'Check for updates', '更新到 {0}': 'Update to {0}', '无法检查更新：{0}': 'Could not check for updates: {0}',
+  '更新到 {0}？\n\n会先校验签名，旧版本保留为备份，日报和设置不受影响。更新时页面会短暂断开。': 'Update to {0}?\n\nThe download is verified against its signature and the current version is kept as a backup. Reports and settings are untouched. The page disconnects for a moment.',
+  '正在下载并安装，完成后页面会自动刷新…': 'Downloading and installing; the page reloads when it is done…',
+  '更新没有完成，详情见 ~/.daybook/logs/update.log': 'The update did not finish; see ~/.daybook/logs/update.log',
+  '上次检查：{0}': 'Last checked: {0}',
+  '界面语言': 'Interface language', '跟随系统': 'Follow the system',
+  '网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。': 'Language of this page and the menu bar. The language reports are written in is a separate setting (language) and follows the language you write in.',
+  '日期': 'Days', '项目': 'Projects', '总结': 'Reviews',
+  '年度': 'Year', '季度': 'Quarter', '月度': 'Month',
+  '还没有可总结的内容。先有日报，才能写总结。': 'Nothing to review yet. Reviews are written from daily reports.',
+  '{0} → {1} · 这段时间有 {2} 篇日报': '{0} → {1} · {2} daily reports in this period',
+  '还没有写这段时间的总结。': 'This period has not been reviewed yet.',
+  '这段时间没有日报，无法生成总结。可以先在"日期"里补生成那些天的日报。': 'There are no daily reports in this period. Write those days\' reports first, under Days.',
+  '生成总结': 'Write the review', '正在生成总结，大约需要一分钟…': 'Writing the review; about a minute…', '总结已生成': 'Review written',
+  '重新生成会丢掉现有内容（包括手动修改）。继续？': 'Rewriting discards the current text, edits included. Continue?',
+  '年度总结会优先使用已生成的季度总结，建议先生成各季度。': 'A year\'s review uses its quarters\' reviews where they exist; write the quarters first.', '打开任意一天': 'Open any day', '来源状态': 'Sources', '设置': 'Settings',
+  '今天': 'today', 'AI 助手': 'Assistant', '新对话': 'New chat', '发送': 'Send',
+  '例如：把周三下午的评审会补进那天的日报': "e.g. add Wednesday's design review to that day's report",
+  '有未保存的修改，确定离开？': 'You have unsaved changes. Leave anyway?',
+  '{0} 个会话': '{0} sessions', '{0} 次提交': '{0} commits', '{0} 个日程': '{0} events',
+  '{0} 个完成的任务': '{0} tasks done', '{0} 条补充': '{0} notes',
+  '已手动修改，后续只追加不覆盖': 'edited by hand; later material is appended, never overwritten', '自动生成': 'generated',
+  '这一天还没有采集到素材。': 'Nothing has been collected for this day.',
+  '素材已采集，还没有生成日报。': 'Material is collected; the report has not been written yet.',
+  '这一天还没有日报。': 'There is no report for this day yet.', '采集并生成日报': 'Collect and write the report',
+  '保存': 'Save', '取消': 'Cancel', '编辑': 'Edit', '手写日报': 'Write it by hand', '更新': 'Update', '重新生成': 'Rewrite',
+  '补充一条素材：开了什么会、做了什么不在电脑上的事…回车添加': 'Add a note: a meeting, work away from the keyboard… Enter to add',
+  '日报': 'Report', '素材': 'Material',
+  '已补充、还没写进日报（{0}）': 'Added, not in the report yet ({0})', '更新日报': 'Update report', '删除': 'Remove',
+  '这篇日报有手动修改，重新生成会全部丢掉。继续？': 'This report was edited by hand. Rewriting discards those edits. Continue?',
+  '正在采集并生成，可能需要一分钟…': 'Collecting and writing; this can take a minute…',
+  '日报已生成': 'Report written', '日报已重新生成': 'Report rewritten', '新素材已追加到文末': 'New material appended at the end',
+  '没有新素材，日报未变': 'Nothing new; the report is unchanged', '这一天没有采集到任何素材': 'Nothing was collected for this day',
+  '失败：': 'Failed: ', '已保存': 'Saved', '保存失败：': 'Could not save: ', '已保存 {0}': 'Saved {0}',
+  '正常': 'ok', '未启用': 'off', '有问题': 'problem', '正在检查…': 'Checking…', '数据目录 {0}': 'data in {0}',
+  '"未启用"表示这台机器上没有这个来源，不影响其他部分。修复命令可以直接交给 AI 执行。':
+    '"off" means this machine does not have that source; everything else still works. The fix commands can be handed to an agent as they are.',
+  '日报要求': 'Report requirements',
+  '用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。':
+    'Say in your own words how reports should be written: a template, grouping, what to leave out, tone. It is added after the built-in rules and wins where they disagree. It applies from the next report; use "Rewrite" to apply it to an existing one.',
+  '例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。': 'e.g. Group by OKR. Leave out personal projects. End with a plan for tomorrow.',
+  '保存要求': 'Save requirements', '已保存，下一篇日报开始生效': 'Saved; applies from the next report', '配置项': 'Settings',
+  '列表类的设置用英文逗号分隔。也可以用命令行：': 'List settings are comma-separated. The command line works too: ',
+  '修改端口后需要执行 daybook init 才会生效。': 'After changing the port, run daybook init for it to take effect.',
+  '可以直接告诉我想做什么：补某天的日报、修改内容、记 to do、查看或调整设置、更新项目 roadmap。我会用 daybook 和 cadence 命令替你操作。':
+    'Tell me what you want: write or fix a report, add a to-do, change a setting, update a project roadmap. I act through the daybook and cadence commands.',
+  '补一下前三天的日报': 'Write the reports for the last three days', '昨天我做了什么？': 'What did I do yesterday?',
+  '加个 to do：': 'Add a to-do: ', '把这篇日报改得更简短': 'Make this report shorter',
+  '正在处理…（生成日报时可能要一两分钟）': 'Working… (writing a report can take a minute or two)', '（没有回复内容）': '(no reply)',
+  '无法连接 Daybook：': 'Cannot reach Daybook: ',
+  '还没有项目。生成第一篇日报后会出现在这里。': 'No projects yet. They appear after the first report.',
+  '{0} 天': '{0} days', '{0} 次对话': '{0} prompts', '活跃 {0} 天 · {1} → {2}': 'active {0} days · {1} → {2}',
+  'Roadmap': 'Roadmap', '时间线': 'Timeline', '让 AI 起草': 'Draft with AI', '让 AI 更新': 'Update with AI',
+  '还没有 roadmap。可以自己写，也可以让 AI 根据这个项目的历史起草一份。': 'No roadmap yet. Write one, or have it drafted from this project\'s history.',
+  '正在根据项目历史起草，大约需要半分钟…': 'Drafting from the project history; about half a minute…',
+  '这是 AI 起草的版本，检查后点保存才会生效。': 'This is a draft. Review it; it is kept only when you save.',
+  '这一天的日报里没有提到这个项目。': 'That day\'s report does not mention this project.',
+  '这一天还没有日报': 'no report for this day yet',
+  '用 Markdown 写：接下来做什么、正在做什么、已完成的里程碑。': 'Markdown: what is next, what is in progress, milestones reached.',
+};
+let LANG = 'zh';
+function L(s, ...args) {
+  let out = LANG === 'en' && EN[s] !== undefined ? EN[s] : s;
+  args.forEach((a, i) => { out = out.replace('{' + i + '}', a); });
+  return out;
+}
+const WD = { zh: ['周日','周一','周二','周三','周四','周五','周六'], en: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] };
+const weekday = d => WD[LANG][new Date(d + 'T12:00:00').getDay()];
+const SEP = () => LANG === 'en' ? ', ' : '，';
+
+function applyStaticText() {
+  document.documentElement.lang = LANG;
+  $('#tab-days').textContent = L('日期'); $('#tab-projects').textContent = L('项目'); $('#tab-summaries').textContent = L('总结');
+  $('#goto-label').textContent = L('打开任意一天');
+  $('#nav-status-text').textContent = L('来源状态'); $('#nav-config').textContent = L('设置');
+  $('#chat-open').textContent = L('AI 助手'); $('#chat-title').textContent = L('AI 助手');
+  $('#chat-new').textContent = L('新对话'); $('#chat-send').textContent = L('发送');
+  $('#chat-input').placeholder = L('例如：把周三下午的评审会补进那天的日报');
+}
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: {'X-Daybook': '1', 'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+// A small Markdown renderer: headings, nested bullets, paragraphs, bold,
+// inline code, links and checkboxes. Everything is escaped first.
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+function markdown(src) {
+  const out = [];
+  const stack = [];
+  const closeLists = (to = 0) => { while (stack.length > to) { out.push('</li></ul>'); stack.pop(); } };
+  let para = [];
+  const flush = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+  for (const raw of src.split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    let m;
+    if (!line.trim()) { flush(); closeLists(); continue; }
+    if (/^\s*<!--.*-->\s*$/.test(line)) continue;
+    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) {
+      flush(); closeLists();
+      out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`);
+    } else if ((m = line.match(/^(\s*)(?:[-*+]|\d+\.)\s+(.*)$/))) {
+      flush();
+      const indent = m[1].replace(/\t/g, '  ').length;
+      while (stack.length && indent < stack[stack.length - 1]) { out.push('</li></ul>'); stack.pop(); }
+      if (!stack.length || indent > stack[stack.length - 1]) { out.push('<ul><li>'); stack.push(indent); }
+      else out.push('</li><li>');
+      out.push(inline(m[2]).replace(/^\[ \]\s*/, '☐ ').replace(/^\[x\]\s*/i, '☑ '));
+    } else if (stack.length) {
+      out.push(' ' + inline(line.trim()));
+    } else {
+      para.push(line);
+    }
+  }
+  flush(); closeLists();
+  return out.join('\n');
+}
+
+// state.page: null (a day), 'status', 'config', 'project' or 'summary'.
+const state = { date: null, today: null, days: [], projects: [], periods: [], summary: null, side: 'days', tab: 'report', editing: false, day: null, page: null, project: null };
+
+function leaving() {
+  if (state.editing && !confirm(L('有未保存的修改，确定离开？'))) return false;
+  state.editing = false;
+  return true;
+}
+
+async function loadDays() {
+  const d = await api('GET', '/api/days');
+  state.days = d.days; state.today = d.today;
+  const want = d.uiLanguage === 'zh' || d.uiLanguage === 'en' ? d.uiLanguage : ((navigator.language || 'en').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+  if (want !== LANG) { LANG = want; }
+  applyStaticText();
+  $('#host').textContent = d.host + ' · ' + d.version;
+  state.version = d.version;
+  if (!state.date) state.date = (d.days.find(x => x.report) || d.days[0]).date;
+  renderSide();
+}
+
+// ---- updates ----
+async function loadUpdate(force) {
+  try { state.update = await api(force ? 'POST' : 'GET', force ? '/api/update/check' : '/api/update'); }
+  catch (_) { return; }
+  const b = $('#update-banner');
+  b.hidden = !state.update.available;
+  b.textContent = L('新版本 {0} · 点击更新', state.update.latest);
+}
+async function installUpdate() {
+  const u = state.update;
+  if (!u || !u.available || !confirm(L('更新到 {0}？\n\n会先校验签名，旧版本保留为备份，日报和设置不受影响。更新时页面会短暂断开。', u.latest))) return;
+  const before = state.version;
+  try { await api('POST', '/api/update/install', {}); } catch (e) { toast(L('失败：') + e.message); return; }
+  toast(L('正在下载并安装，完成后页面会自动刷新…'));
+  // The server restarts under the new version; wait for it to answer as that.
+  for (let i = 0; i < 90; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try { const d = await api('GET', '/api/days'); if (d.version !== before) return location.reload(); } catch (_) {}
+  }
+  toast(L('更新没有完成，详情见 ~/.daybook/logs/update.log'));
+}
+$('#update-banner').onclick = installUpdate;
+
+function renderSide() {
+  $('#tab-days').classList.toggle('on', state.side === 'days');
+  $('#tab-projects').classList.toggle('on', state.side === 'projects');
+  $('#tab-summaries').classList.toggle('on', state.side === 'summaries');
+  $('#goto-wrap').hidden = state.side !== 'days';
+  if (state.side === 'days') {
+    $('#days').innerHTML = state.days.map(d =>
+      `<button data-date="${d.date}" class="${d.date === state.date && !state.page ? 'on' : ''} ${d.report ? '' : 'none'}">
+         <span>${d.date.slice(5)}${d.date === state.today ? ' ' + L('今天') : ''}</span><span class="wd">${weekday(d.date)}</span>
+       </button>`).join('');
+  } else if (state.side === 'summaries') {
+    const kind = { year: L('年度'), quarter: L('季度'), month: L('月度') };
+    $('#days').innerHTML = state.periods.length ? state.periods.map(p =>
+      `<button data-period="${p.name}" class="${state.page === 'summary' && state.summary && state.summary.period.name === p.name ? 'on' : ''} ${p.exists ? '' : 'none'} k-${p.kind}">
+         <span>${p.name}</span><span class="wd">${kind[p.kind]}</span>
+       </button>`).join('') : `<div class="side-empty">${L('还没有可总结的内容。先有日报，才能写总结。')}</div>`;
+  } else {
+    $('#days').innerHTML = state.projects.length ? state.projects.map(p =>
+      `<button data-project="${esc(p.name)}" class="${state.page === 'project' && state.project && state.project.name === p.name ? 'on' : ''}">
+         <span class="pname">${esc(p.name)}</span><span class="wd">${p.last.slice(5)}</span>
+       </button>`).join('') : `<div class="side-empty">${L('还没有项目。生成第一篇日报后会出现在这里。')}</div>`;
+  }
+}
+$('#days').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.date) openDay(b.dataset.date);
+  else if (b.dataset.project) openProject(b.dataset.project);
+  else if (b.dataset.period) openSummary(b.dataset.period);
+});
+$('#tab-summaries').onclick = async () => {
+  state.side = 'summaries';
+  try { state.periods = (await api('GET', '/api/summaries')).periods; } catch (_) {}
+  renderSide();
+};
+$('#tab-days').onclick = () => { state.side = 'days'; renderSide(); };
+$('#tab-projects').onclick = async () => {
+  state.side = 'projects';
+  try { state.projects = (await api('GET', '/api/projects')).projects; } catch (_) {}
+  renderSide();
+};
+$('#goto').addEventListener('change', e => { if (e.target.value) openDay(e.target.value); });
+
+function clearNav() { $('#nav-status').classList.remove('on'); $('#nav-config').classList.remove('on'); }
+
+async function openDay(date) {
+  if (!leaving()) return;
+  Object.assign(state, { date, page: null, tab: 'report' });
+  clearNav(); renderSide();
+  state.day = await api('GET', '/api/day/' + date);
+  renderDay();
+}
+async function reloadDay() {
+  state.day = await api('GET', '/api/day/' + state.date);
+  renderDay();
+}
+
+// Notes that were added but are not in the report yet. Without this list a
+// note seems to vanish between typing it and the next update.
+function pendingNotes(d) {
+  const pending = (d.notes || []).filter(n => n.pending);
+  if (!pending.length) return '';
+  return `<div class="pending">
+    <div class="pending-head">${L('已补充、还没写进日报（{0}）', pending.length)}${d.exists ? `<button class="btn" data-act="build">${L('更新日报')}</button>` : ''}</div>
+    ${pending.map(n => `<div class="pending-item"><span>${esc(n.text)}${n.host ? ` <span class="wd">@${esc(n.host)}</span>` : ''}</span>
+      ${n.local ? `<button class="x" data-act="rm-note" data-id="${esc(n.id)}" title="${L('删除')}">×</button>` : ''}</div>`).join('')}
+  </div>`;
+}
+
+function renderDay() {
+  const d = state.day, v = $('#view');
+  const chips = (d.material || []).map(h => {
+    const parts = [];
+    if (h.sessions) parts.push(L('{0} 个会话', h.sessions));
+    if (h.commits) parts.push(L('{0} 次提交', h.commits));
+    if (h.events) parts.push(L('{0} 个日程', h.events));
+    if (h.tasks) parts.push(L('{0} 个完成的任务', h.tasks));
+    if (h.notes) parts.push(L('{0} 条补充', h.notes));
+    return parts.length ? `<span class="chip">${esc(h.host)}: ${parts.join(SEP())}</span>` : '';
+  }).join('');
+  const built = d.builtAt ? ' · ' + new Date(d.builtAt).toLocaleString(LANG === 'zh' ? 'zh-CN' : 'en-GB', {hour12: false}).slice(0, -3) : '';
+  const meta = d.exists ? (d.edited ? L('已手动修改，后续只追加不覆盖') : L('自动生成')) + built : '';
+  let body;
+  if (state.editing) {
+    body = `<textarea class="editor" id="editor" spellcheck="false">${esc(d.report)}</textarea>`;
+  } else if (state.tab === 'material') {
+    body = d.materialText ? `<pre class="material">${esc(d.materialText)}</pre>` : `<div class="empty"><p>${L('这一天还没有采集到素材。')}</p></div>`;
+  } else if (d.exists) {
+    body = `<div class="md">${markdown(d.report)}</div>`;
+  } else {
+    body = `<div class="empty"><p>${d.materialText ? L('素材已采集，还没有生成日报。') : L('这一天还没有日报。')}</p>
+            <button class="btn primary" data-act="build">${L('采集并生成日报')}</button></div>`;
+  }
+  v.innerHTML = `
+    <header class="day"><h1>${d.date}</h1><span class="meta">${weekday(d.date)}${meta ? ' · ' + meta : ''}</span></header>
+    <div class="bar">${state.editing
+      ? `<button class="btn primary" data-act="save">${L('保存')}</button><button class="btn" data-act="cancel">${L('取消')}</button>`
+      : `<button class="btn" data-act="edit">${d.exists ? L('编辑') : L('手写日报')}</button>
+         ${d.exists ? `<button class="btn" data-act="build">${L('更新')}</button><button class="btn" data-act="rebuild">${L('重新生成')}</button>` : ''}`}
+    </div>
+    ${state.editing ? '' : `
+      <div class="addrow"><input type="text" id="note" placeholder="${L('补充一条素材：开了什么会、做了什么不在电脑上的事…回车添加')}"></div>
+      ${pendingNotes(d)}
+      <div class="chips">${chips}</div>
+      <div class="tabs"><button data-tab="report" class="${state.tab === 'report' ? 'on' : ''}">${L('日报')}</button>
+        <button data-tab="material" class="${state.tab === 'material' ? 'on' : ''}">${L('素材')}</button></div>`}
+    ${body}`;
+  if (state.editing) $('#editor').focus();
+}
+
+async function build(force) {
+  if (force && state.day.edited && !confirm(L('这篇日报有手动修改，重新生成会全部丢掉。继续？'))) return;
+  document.querySelectorAll('#view .btn').forEach(b => b.disabled = true);
+  toast(L('正在采集并生成，可能需要一分钟…'));
+  try {
+    const r = await api('POST', `/api/day/${state.date}/build`, { force });
+    const say = { written: '日报已生成', rewritten: '日报已重新生成', appended: '新素材已追加到文末', unchanged: '没有新素材，日报未变', empty: '这一天没有采集到任何素材' };
+    toast(say[r.result.action] ? L(say[r.result.action]) : r.result.action);
+  } catch (e) { toast(L('失败：') + e.message); }
+  await loadDays();
+  await reloadDay();
+}
+
+// ---- month, quarter and year reviews ----
+async function openSummary(name) {
+  if (!leaving()) return;
+  state.page = 'summary'; state.summaryEdit = false;
+  clearNav();
+  try { state.summary = await api('GET', '/api/summary/' + encodeURIComponent(name)); }
+  catch (e) { toast(L('失败：') + e.message); return; }
+  renderSide(); renderSummary();
+}
+function renderSummary() {
+  const s = state.summary, p = s.period, v = $('#view');
+  state.editing = state.summaryEdit;
+  let body;
+  if (state.summaryEdit) {
+    body = `<div class="bar"><button class="btn primary" data-act="summary-save">${L('保存')}</button><button class="btn" data-act="summary-cancel">${L('取消')}</button></div>
+      <textarea class="editor" id="summary-editor" spellcheck="false">${esc(s.summary)}</textarea>`;
+  } else if (s.exists) {
+    body = `<div class="bar"><button class="btn" data-act="summary-edit">${L('编辑')}</button><button class="btn" data-act="summary-rebuild">${L('重新生成')}</button></div>
+      <div class="md">${markdown(s.summary)}</div>`;
+  } else if (s.reports) {
+    body = `<div class="empty"><p>${L('还没有写这段时间的总结。')}</p>
+      ${p.kind === 'year' ? `<p class="help">${L('年度总结会优先使用已生成的季度总结，建议先生成各季度。')}</p>` : ''}
+      <button class="btn primary" data-act="summary-build">${L('生成总结')}</button></div>`;
+  } else {
+    body = `<div class="empty"><p>${L('这段时间没有日报，无法生成总结。可以先在"日期"里补生成那些天的日报。')}</p></div>`;
+  }
+  v.innerHTML = `<header class="day"><h1>${esc(p.name)}</h1><span class="meta">${L('{0} → {1} · 这段时间有 {2} 篇日报', p.from, p.to, s.reports)}</span></header>${body}`;
+  if (state.summaryEdit) $('#summary-editor').focus();
+}
+async function buildSummary(force) {
+  if (force && !confirm(L('重新生成会丢掉现有内容（包括手动修改）。继续？'))) return;
+  document.querySelectorAll('#view .btn').forEach(b => b.disabled = true);
+  toast(L('正在生成总结，大约需要一分钟…'));
+  const name = state.summary.period.name;
+  try { await api('POST', `/api/summary/${encodeURIComponent(name)}/build`, { force }); toast(L('总结已生成')); }
+  catch (e) { toast(L('失败：') + e.message); }
+  try { state.periods = (await api('GET', '/api/summaries')).periods; } catch (_) {}
+  await openSummary(name);
+}
+
+// ---- projects ----
+async function openProject(name) {
+  if (!leaving()) return;
+  state.page = 'project'; state.roadmapEdit = null;
+  clearNav();
+  try { state.project = await api('GET', '/api/project/' + encodeURIComponent(name)); }
+  catch (e) { toast(L('失败：') + e.message); return; }
+  renderSide(); renderProject();
+}
+function renderProject() {
+  const p = state.project, v = $('#view');
+  const editing = state.roadmapEdit !== null;
+  state.editing = editing;
+  let roadmap;
+  if (editing) {
+    roadmap = `${state.roadmapDraft ? `<p class="help draft-note">${L('这是 AI 起草的版本，检查后点保存才会生效。')}</p>` : ''}
+      <textarea class="editor short" id="roadmap-editor" spellcheck="false" placeholder="${L('用 Markdown 写：接下来做什么、正在做什么、已完成的里程碑。')}">${esc(state.roadmapEdit)}</textarea>
+      <div class="bar"><button class="btn primary" data-act="roadmap-save">${L('保存')}</button><button class="btn" data-act="roadmap-cancel">${L('取消')}</button></div>`;
+  } else if (p.roadmap.trim()) {
+    roadmap = `<div class="md roadmap">${markdown(p.roadmap)}</div>
+      <div class="bar"><button class="btn" data-act="roadmap-edit">${L('编辑')}</button><button class="btn" data-act="roadmap-draft">${L('让 AI 更新')}</button></div>`;
+  } else {
+    roadmap = `<p class="help">${L('还没有 roadmap。可以自己写，也可以让 AI 根据这个项目的历史起草一份。')}</p>
+      <div class="bar"><button class="btn" data-act="roadmap-edit">${L('编辑')}</button><button class="btn primary" data-act="roadmap-draft">${L('让 AI 起草')}</button></div>`;
+  }
+  const max = Math.max(1, ...p.timeline.map(d => d.prompts + d.commits));
+  const timeline = p.timeline.map(d => {
+    const counts = [d.prompts ? L('{0} 次对话', d.prompts) : '', d.commits ? L('{0} 次提交', d.commits) : ''].filter(Boolean).join(' · ');
+    return `<div class="tl-day">
+      <div class="tl-head"><a href="#" data-goto="${d.date}">${d.date}</a><span class="wd">${weekday(d.date)}</span>
+        <span class="tl-bar"><i style="width:${Math.round(100 * (d.prompts + d.commits) / max)}%"></i></span><span class="wd">${counts}</span></div>
+      ${d.lines.length ? `<div class="md">${markdown(d.lines.join('\n'))}</div>` : `<p class="help">${L('这一天的日报里没有提到这个项目。')}</p>`}
+    </div>`;
+  }).join('');
+  v.innerHTML = `
+    <header class="day"><h1>${esc(p.name)}</h1><span class="meta">${L('活跃 {0} 天 · {1} → {2}', p.days, p.first, p.last)} · ${L('{0} 次对话', p.prompts)} · ${L('{0} 次提交', p.commits)}</span></header>
+    <h2 class="sec">${L('Roadmap')}</h2>${roadmap}
+    <h2 class="sec">${L('时间线')}</h2>${timeline}`;
+  if (editing) $('#roadmap-editor').focus();
+}
+
+$('#view').addEventListener('click', async e => {
+  const go = e.target.closest('[data-goto]');
+  if (go) { e.preventDefault(); state.side = 'days'; return openDay(go.dataset.goto); }
+  const t = e.target.closest('[data-act],[data-tab]');
+  if (!t) return;
+  if (t.dataset.tab) { state.tab = t.dataset.tab; return renderDay(); }
+  switch (t.dataset.act) {
+    case 'edit':
+      if (!state.day.exists) state.day.report = `# ${state.date}\n\n`;
+      state.editing = true; return renderDay();
+    case 'cancel': state.editing = false; return openDay(state.date);
+    case 'save':
+      try {
+        state.day = await api('PUT', `/api/day/${state.date}/report`, { report: $('#editor').value });
+        state.editing = false; toast(L('已保存')); await loadDays(); renderDay();
+      } catch (err) { toast(L('保存失败：') + err.message); }
+      return;
+    case 'rm-note':
+      try { await api('DELETE', `/api/day/${state.date}/notes/${t.dataset.id}`); await reloadDay(); }
+      catch (err) { toast(L('失败：') + err.message); }
+      return;
+    case 'build': return build(false);
+    case 'rebuild': return build(true);
+    case 'summary-build': return buildSummary(false);
+    case 'summary-rebuild': return buildSummary(true);
+    case 'summary-edit': state.summaryEdit = true; return renderSummary();
+    case 'summary-cancel': state.summaryEdit = false; return renderSummary();
+    case 'summary-save':
+      try {
+        const text = $('#summary-editor').value;
+        await api('PUT', `/api/summary/${encodeURIComponent(state.summary.period.name)}`, { summary: text });
+        state.summary.summary = text; state.summary.exists = true; state.summaryEdit = false; toast(L('已保存')); renderSummary();
+      } catch (err) { toast(L('保存失败：') + err.message); }
+      return;
+    case 'roadmap-edit': state.roadmapEdit = state.project.roadmap; state.roadmapDraft = false; return renderProject();
+    case 'roadmap-cancel': state.roadmapEdit = null; return renderProject();
+    case 'roadmap-save':
+      try {
+        const text = $('#roadmap-editor').value;
+        await api('PUT', `/api/project/${encodeURIComponent(state.project.name)}/roadmap`, { roadmap: text });
+        state.project.roadmap = text; state.roadmapEdit = null; toast(L('已保存')); renderProject();
+      } catch (err) { toast(L('保存失败：') + err.message); }
+      return;
+    case 'roadmap-draft':
+      document.querySelectorAll('#view .btn').forEach(b => b.disabled = true);
+      toast(L('正在根据项目历史起草，大约需要半分钟…'));
+      try {
+        const r = await api('POST', `/api/project/${encodeURIComponent(state.project.name)}/roadmap/draft`, {});
+        state.roadmapEdit = r.roadmap; state.roadmapDraft = true;
+      } catch (err) { toast(L('失败：') + err.message); }
+      return renderProject();
+    case 'update-check': await loadUpdate(true); return openConfig();
+    case 'update-install': return installUpdate();
+    case 'save-instructions':
+      try { await api('PUT', '/api/instructions', { instructions: $('#instructions').value }); toast(L('已保存，下一篇日报开始生效')); }
+      catch (err) { toast(L('失败：') + err.message); }
+      return;
+    case 'set': {
+      const input = t.closest('tr').querySelector('input');
+      try {
+        await api('PUT', '/api/config', { key: input.dataset.key, value: input.value });
+        toast(L('已保存 {0}', input.dataset.key));
+      } catch (err) { toast(L('失败：') + err.message); }
+      return;
+    }
+  }
+});
+$('#view').addEventListener('keydown', async e => {
+  if (e.target.id === 'note' && e.key === 'Enter' && !e.isComposing && e.target.value.trim()) {
+    const text = e.target.value.trim();
+    e.target.value = '';
+    try {
+      await api('POST', `/api/day/${state.date}/notes`, { text });
+      await reloadDay();
+      $('#note').focus();
+    } catch (err) { toast(L('失败：') + err.message); }
+  }
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+    if (e.target.id === 'editor') { e.preventDefault(); $('[data-act=save]').click(); }
+    if (e.target.id === 'roadmap-editor') { e.preventDefault(); $('[data-act=roadmap-save]').click(); }
+    if (e.target.id === 'summary-editor') { e.preventDefault(); $('[data-act=summary-save]').click(); }
+  }
+});
+window.addEventListener('beforeunload', e => { if (state.editing) e.preventDefault(); });
+
+// ---- status and settings ----
+async function openStatus() {
+  if (!leaving()) return;
+  state.page = 'status'; renderSide();
+  $('#nav-status').classList.add('on'); $('#nav-config').classList.remove('on');
+  $('#view').innerHTML = `<div class="empty"><p>${L('正在检查…')}</p></div>`;
+  const s = await api('GET', '/api/status');
+  markProblems(s.checks);
+  const label = { ok: L('正常'), off: L('未启用'), problem: L('有问题') };
+  $('#view').innerHTML = `<header class="day"><h1>${L('来源状态')}</h1><span class="meta">${L('数据目录 {0}', esc(s.home))}</span></header>
+    <p class="help">${L('"未启用"表示这台机器上没有这个来源，不影响其他部分。修复命令可以直接交给 AI 执行。')}</p>
+    <table>${s.checks.map(c => `<tr><td class="k">${esc(c.name)}</td>
+      <td><span class="state ${c.state}">${label[c.state] || c.state}</span></td>
+      <td>${esc(c.detail)}${c.fix && c.state !== 'ok' ? `<div class="fix">${esc(c.fix)}</div>` : ''}</td></tr>`).join('')}</table>`;
+}
+function markProblems(checks) {
+  $('#status-dot').className = checks.some(c => c.state === 'problem') ? 'dot' : '';
+}
+async function openConfig() {
+  if (!leaving()) return;
+  state.page = 'config'; renderSide();
+  $('#nav-config').classList.add('on'); $('#nav-status').classList.remove('on');
+  const [c, ins] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions')]);
+  const u = state.update || { available: false };
+  const ui = (c.settings.find(k => k.key === 'ui_language') || {}).value || 'auto';
+  c.settings = c.settings.filter(k => k.key !== 'ui_language');
+  $('#view').innerHTML = `<header class="day"><h1>${L('设置')}</h1></header>
+    <h2 class="sec">${L('版本')}</h2>
+    <p>${L('当前版本 {0}', esc(state.version))} · ${u.error ? esc(L('无法检查更新：{0}', u.error)) : (u.available ? L('可更新到 {0}', esc(u.latest)) : L('已是最新版本'))}
+      ${u.checkedAt && !u.checkedAt.startsWith('0001') ? `<span class="help"> · ${L('上次检查：{0}', new Date(u.checkedAt).toLocaleString(LANG === 'zh' ? 'zh-CN' : 'en-GB', {hour12: false}).slice(0, -3))}</span>` : ''}</p>
+    <div class="bar" style="margin-top:6px"><button class="btn" data-act="update-check">${L('检查更新')}</button>
+      ${u.available ? `<button class="btn primary" data-act="update-install">${L('更新到 {0}', esc(u.latest))}</button>` : ''}</div>
+    ${u.available && u.notes ? `<div class="md notes">${markdown(u.notes)}</div>` : ''}
+    <h2 class="sec">${L('界面语言')}</h2>
+    <select id="ui-language">
+      <option value="auto" ${ui === 'auto' ? 'selected' : ''}>${L('跟随系统')}</option>
+      <option value="zh" ${ui === 'zh' ? 'selected' : ''}>中文</option>
+      <option value="en" ${ui === 'en' ? 'selected' : ''}>English</option>
+    </select>
+    <p class="help">${L('网页和菜单栏的语言。日报的语言是另一项设置（language），默认跟随你写作的语言。')}</p>
+    <h2 class="sec">${L('日报要求')}</h2>
+    <p class="help">${L('用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。')}</p>
+    <textarea id="instructions" rows="7" style="font-family:inherit" placeholder="${L('例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。')}">${esc(ins.instructions)}</textarea>
+    <div class="bar" style="margin:10px 0 30px"><button class="btn primary" data-act="save-instructions">${L('保存要求')}</button></div>
+    <h2 class="sec">${L('配置项')}</h2>
+    <p class="help">${L('列表类的设置用英文逗号分隔。也可以用命令行：')}<code>daybook config set &lt;key&gt; &lt;value&gt;</code> ${L('修改端口后需要执行 daybook init 才会生效。')}</p>
+    <table>${c.settings.map(k => `<tr><td class="k">${esc(k.key)}</td>
+      <td><input type="text" data-key="${esc(k.key)}" value="${esc(Array.isArray(k.value) ? k.value.join(',') : k.value)}">
+        <div class="help">${esc(k.help)}</div></td>
+      <td style="width:1%"><button class="btn" data-act="set">${L('保存')}</button></td></tr>`).join('')}</table>`;
+}
+$('#view').addEventListener('change', async e => {
+  if (e.target.id !== 'ui-language') return;
+  try {
+    await api('PUT', '/api/config', { key: 'ui_language', value: e.target.value });
+    await loadDays();   // picks the new language up
+    openConfig();
+  } catch (err) { toast(L('失败：') + err.message); }
+});
+$('#nav-status').onclick = openStatus;
+$('#nav-config').onclick = openConfig;
+
+// ---- chat ----
+const chatState = { session: '', busy: false };
+const HINTS = ['补一下前三天的日报', '昨天我做了什么？', '加个 to do：', '把这篇日报改得更简短'];
+function chatAdd(kind, html) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + kind;
+  el.innerHTML = html;
+  $('#chat-log').appendChild(el);
+  $('#chat-log').scrollTop = $('#chat-log').scrollHeight;
+  return el;
+}
+function chatReset() {
+  chatState.session = '';
+  $('#chat-log').innerHTML = '';
+  chatAdd('ai', esc(L('可以直接告诉我想做什么：补某天的日报、修改内容、记 to do、查看或调整设置、更新项目 roadmap。我会用 daybook 和 cadence 命令替你操作。')));
+  $('#chat-hints').innerHTML = HINTS.map(h => `<button type="button">${esc(L(h))}</button>`).join('');
+}
+async function chatSend(text) {
+  if (chatState.busy || !text.trim()) return;
+  chatState.busy = true;
+  $('#chat-send').disabled = true;
+  $('#chat-hints').innerHTML = '';
+  chatAdd('me', esc(text));
+  const wait = chatAdd('wait', L('正在处理…（生成日报时可能要一两分钟）'));
+  try {
+    const r = await api('POST', '/api/chat', { message: text, session: chatState.session, date: state.date });
+    if (r.session) chatState.session = r.session;
+    wait.remove();
+    chatAdd('ai', markdown(r.reply || L('（没有回复内容）')));
+  } catch (e) {
+    wait.remove();
+    chatAdd('err', esc(e.message));
+  }
+  chatState.busy = false;
+  $('#chat-send').disabled = false;
+  // The assistant may have changed anything; show the current state.
+  try {
+    await loadDays();
+    if (!state.editing && !state.page) await reloadDay();
+    else if (!state.editing && state.page === 'project') await openProject(state.project.name);
+    else if (!state.editing && state.page === 'summary') await openSummary(state.summary.period.name);
+  } catch (_) {}
+}
+$('#chat-open').onclick = () => { $('#chat').hidden = false; $('#chat-open').hidden = true; if (!$('#chat-log').children.length) chatReset(); $('#chat-input').focus(); };
+$('#chat-close').onclick = () => { $('#chat').hidden = true; $('#chat-open').hidden = false; };
+$('#chat-new').onclick = chatReset;
+$('#chat-hints').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  // A hint ending in a colon is a starter to finish typing; the others are sent as they are.
+  if (/[:：]\s*$/.test(b.textContent)) { $('#chat-input').value = b.textContent; $('#chat-input').focus(); }
+  else chatSend(b.textContent);
+});
+$('#chat-form').addEventListener('submit', e => { e.preventDefault(); const t = $('#chat-input').value; $('#chat-input').value = ''; chatSend(t); });
+$('#chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chat-form').requestSubmit(); }
+});
+
+(async () => {
+  try {
+    await loadDays();
+    // #project=<name> opens straight on a project; anything else on a day.
+    const m = decodeURIComponent(location.hash).match(/^#project=(.+)$/);
+    const sm = decodeURIComponent(location.hash).match(/^#summary=(.+)$/);
+    if (m) { await $('#tab-projects').onclick(); await openProject(m[1]); }
+    else if (sm) { await $('#tab-summaries').onclick(); await openSummary(sm[1]); }
+    else await openDay(state.date);
+    api('GET', '/api/status').then(s => markProblems(s.checks)).catch(() => {});
+    loadUpdate(false);
+  } catch (e) { $('#view').innerHTML = `<div class="empty"><p>${L('无法连接 Daybook：')}${esc(e.message)}</p></div>`; }
+})();
+</script>
+</body>
+</html>

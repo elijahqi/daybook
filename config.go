@@ -1,0 +1,380 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Remote is a machine the hub pulls from over ssh.
+type Remote struct {
+	Name   string `json:"name"`
+	Target string `json:"target"` // user@host, or an ssh config alias
+	Bin    string `json:"bin"`    // path of daybook on the remote
+}
+
+// Config is everything a person or an agent can change. Every field except
+// Remotes is reachable through `daybook config`; the `help` tag is what
+// `config list` prints.
+type Config struct {
+	Role          string   `json:"role" help:"hub (collects, writes reports, serves the page) or collector (only gathers, a hub pulls from it)"`
+	Host          string   `json:"host" help:"name this machine is shown under in reports"`
+	UILanguage    string   `json:"ui_language" help:"language of the web page and the menu bar: zh, en, or auto to follow the system"`
+	Language      string   `json:"language" help:"report language, e.g. zh, en; auto follows the language you write in"`
+	ReportTime    string   `json:"report_time" help:"HH:MM at which the daily run happens"`
+	CatchupDays   int      `json:"catchup_days" help:"how many past days each run re-checks for missing reports and late material"`
+	Port          int      `json:"port" help:"port of the local web page"`
+	PromptChars   int      `json:"prompt_chars" help:"each of your prompts is cut to this many characters before it is stored"`
+	MaxInputChars int      `json:"max_input_chars" help:"upper bound on the text sent to the model for one day"`
+	SummarizerCmd string   `json:"summarizer_cmd" help:"command that writes the daily report: reads the prompt on stdin, prints the answer. Runs every day, so a small fast model is recommended (default: Claude Haiku). none writes a plain outline without a model"`
+	ReviewCmd     string   `json:"review_cmd" help:"command that writes month, quarter and year reviews and drafts roadmaps. It weighs many days against each other and runs rarely, so a stronger model is recommended (default: Claude Sonnet). Empty uses summarizer_cmd"`
+	ChatCmd       string   `json:"chat_cmd" help:"command behind the page's chat box: a Claude Code compatible command line allowed to run only daybook and cadence. Default is Claude Haiku; switch its --model to sonnet if it fumbles multi-step requests. none turns the chat off"`
+	UpdateCheck   string   `json:"update_check" help:"on looks for a new version a few times a day and shows it on the page and in the menu bar; off never asks. Installing is always a click or a command, never automatic"`
+	UpdateRepo    string   `json:"update_repo" help:"GitHub repository releases are read from"`
+	Repos         []string `json:"repos" help:"extra git repositories to read commits from, besides those found through Claude Code sessions"`
+	Exclude       []string `json:"exclude" help:"paths left out entirely; a session or repository under any of them is ignored"`
+	Disabled      []string `json:"disabled_sources" help:"sources to skip: claude, git, lark, cadence"`
+	ClaudeDir     string   `json:"claude_dir" help:"Claude Code config directory; empty means $CLAUDE_CONFIG_DIR or ~/.claude"`
+	CadenceBin    string   `json:"cadence_bin" help:"path of the cadence command; empty means look it up"`
+	LarkBin       string   `json:"lark_bin" help:"path of lark-cli; empty means look it up"`
+	Remotes       []Remote `json:"remotes"`
+}
+
+const defaultSummarizer = `claude -p --model haiku --no-session-persistence --tools ""`
+const defaultReviewCmd = `claude -p --model sonnet --no-session-persistence --tools ""`
+
+// knownSummarizers are the AI command lines Daybook is known to drive
+// correctly without a terminal: each reads the prompt on stdin and prints
+// only the answer. A command line goes on this list after it was run for
+// real, not before; a wrong guess here would write garbage into reports.
+var knownSummarizers = []struct{ Bin, Cmd string }{
+	{"claude", defaultSummarizer},
+}
+
+// otherAIs are command lines worth pointing out when none of the known ones
+// is installed. The user, or their agent, supplies the exact invocation.
+var otherAIs = []string{"codex", "gemini", "opencode", "qwen", "aider"}
+
+// detectSummarizer picks the first known AI command line that is installed.
+func detectSummarizer() (string, bool) {
+	for _, k := range knownSummarizers {
+		if _, err := exec.LookPath(k.Bin); err == nil {
+			return k.Cmd, true
+		}
+	}
+	return "", false
+}
+
+// installedOtherAIs lists the AI command lines found that Daybook does not
+// know how to call by itself.
+func installedOtherAIs() []string {
+	var found []string
+	for _, n := range otherAIs {
+		if _, err := exec.LookPath(n); err == nil {
+			found = append(found, n)
+		}
+	}
+	return found
+}
+
+// defaultExclude leaves out the folders where the Claude desktop app keeps
+// general chats. They are conversations, not project work, and are often
+// personal; a work journal should not pick them up unasked.
+func defaultExclude() []string {
+	h, err := os.UserHomeDir()
+	if err != nil || runtime.GOOS != "darwin" {
+		return nil
+	}
+	return []string{filepath.Join(h, "Library", "Application Support", "Claude", "scratch-workspaces")}
+}
+
+func defaultConfig() Config {
+	role := "hub"
+	if runtime.GOOS != "darwin" {
+		role = "collector"
+	}
+	host, _ := os.Hostname()
+	host = strings.TrimSuffix(host, ".local")
+	return Config{
+		Role:          role,
+		Host:          host,
+		UILanguage:    "auto",
+		Language:      "auto",
+		ReportTime:    "18:30",
+		CatchupDays:   7,
+		Port:          7788,
+		PromptChars:   300,
+		MaxInputChars: 60000,
+		SummarizerCmd: defaultSummarizer,
+		ReviewCmd:     defaultReviewCmd,
+		ChatCmd:       defaultChatCmd,
+		Exclude:       defaultExclude(),
+		UpdateCheck:   "on",
+		UpdateRepo:    defaultUpdateRepo,
+	}
+}
+
+// homeDir is where Daybook keeps everything. DAYBOOK_HOME moves it, which is
+// also how tests avoid a real installation.
+func homeDir() string {
+	if v := os.Getenv("DAYBOOK_HOME"); v != "" {
+		return v
+	}
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".daybook")
+}
+
+func configPath() string { return filepath.Join(homeDir(), "config.json") }
+
+func loadConfig() Config {
+	cfg := defaultConfig()
+	if b, err := os.ReadFile(configPath()); err == nil {
+		_ = json.Unmarshal(b, &cfg)
+	}
+	return cfg
+}
+
+func saveConfig(cfg Config) error {
+	return writeJSON(configPath(), cfg)
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(path, append(b, '\n'))
+}
+
+// writeFile replaces path atomically, so a reader never sees half a file.
+func writeFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (c Config) disabled(source string) bool {
+	for _, d := range c.Disabled {
+		if d == source {
+			return true
+		}
+	}
+	return false
+}
+
+// ConfigKey describes one setting for `config list`.
+type ConfigKey struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+	// Default is the recommended value: what a fresh installation uses.
+	Default any    `json:"default"`
+	Changed bool   `json:"changed"`
+	Type    string `json:"type"`
+	Help    string `json:"help"`
+}
+
+func configKeys(cfg Config) []ConfigKey {
+	var out []ConfigKey
+	v := reflect.ValueOf(cfg)
+	dv := reflect.ValueOf(defaultConfig())
+	t := v.Type()
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		help := f.Tag.Get("help")
+		if help == "" {
+			continue
+		}
+		kind := "string"
+		switch f.Type.Kind() {
+		case reflect.Int:
+			kind = "int"
+		case reflect.Slice:
+			kind = "list"
+		}
+		val := v.Field(i).Interface()
+		if kind == "list" && v.Field(i).Len() == 0 {
+			val = []string{}
+		}
+		def := dv.Field(i).Interface()
+		if kind == "list" && dv.Field(i).Len() == 0 {
+			def = []string{}
+		}
+		key := f.Tag.Get("json")
+		// The role and the machine's name are chosen per machine, not recommended.
+		changed := key != "role" && key != "host" && fmt.Sprint(val) != fmt.Sprint(def)
+		out = append(out, ConfigKey{Key: key, Value: val, Default: def, Changed: changed, Type: kind, Help: help})
+	}
+	return out
+}
+
+func configField(cfg *Config, key string) (reflect.Value, error) {
+	v := reflect.ValueOf(cfg).Elem()
+	t := v.Type()
+	var names []string
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Tag.Get("help") == "" {
+			continue
+		}
+		names = append(names, f.Tag.Get("json"))
+		if f.Tag.Get("json") == key {
+			return v.Field(i), nil
+		}
+	}
+	sort.Strings(names)
+	return reflect.Value{}, usageErr("one of: "+strings.Join(names, ", "), "there is no setting called %q.", key)
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// configSet changes one key. op is "set", "add" or "rm"; the last two only
+// apply to list settings.
+func configSet(cfg *Config, key, value, op string) error {
+	f, err := configField(cfg, key)
+	if err != nil {
+		return err
+	}
+	// These two settings are shell commands Daybook runs. The chat assistant
+	// reads report text, which can carry someone else's words, so it is not
+	// allowed to change what gets executed.
+	if protectedSetting(key) && os.Getenv("DAYBOOK_CHAT") == "1" {
+		return fail("run this from a terminal", "%s cannot be changed from the chat box.", key)
+	}
+	if op != "set" && f.Kind() != reflect.Slice {
+		return usageErr(fmt.Sprintf("daybook config set %s <value>", key), "%s is not a list.", key)
+	}
+	switch f.Kind() {
+	case reflect.String:
+		if err := validateSetting(key, value); err != nil {
+			return err
+		}
+		f.SetString(value)
+	case reflect.Int:
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return usageErr("", "%s needs a non-negative whole number, not %q.", key, value)
+		}
+		f.SetInt(int64(n))
+	case reflect.Slice:
+		cur, _ := f.Interface().([]string)
+		vals := splitList(value)
+		if key == "repos" || key == "exclude" {
+			for i, p := range vals {
+				vals[i] = expandPath(p)
+			}
+		}
+		switch op {
+		case "set":
+			cur = vals
+		case "add":
+			for _, p := range vals {
+				if !contains(cur, p) {
+					cur = append(cur, p)
+				}
+			}
+		case "rm":
+			var kept []string
+			for _, p := range cur {
+				if !contains(vals, p) {
+					kept = append(kept, p)
+				}
+			}
+			cur = kept
+		}
+		f.Set(reflect.ValueOf(cur))
+	}
+	return nil
+}
+
+// protectedSetting names the settings that decide what code Daybook runs or
+// installs. The chat assistant may not change them.
+func protectedSetting(key string) bool {
+	return key == "summarizer_cmd" || key == "review_cmd" || key == "chat_cmd" || key == "update_repo"
+}
+
+// configReset puts one setting back to its recommended value.
+func configReset(cfg *Config, key string) error {
+	f, err := configField(cfg, key)
+	if err != nil {
+		return err
+	}
+	if protectedSetting(key) && os.Getenv("DAYBOOK_CHAT") == "1" {
+		return fail("run this from a terminal", "%s cannot be changed from the chat box.", key)
+	}
+	def := defaultConfig()
+	d, _ := configField(&def, key)
+	f.Set(d)
+	return nil
+}
+
+func validateSetting(key, value string) error {
+	switch key {
+	case "role":
+		if value != "hub" && value != "collector" {
+			return usageErr("", "role is hub or collector, not %q.", value)
+		}
+	case "update_check":
+		if value != "on" && value != "off" {
+			return usageErr("", "update_check is on or off, not %q.", value)
+		}
+	case "ui_language":
+		if value != "auto" && value != "zh" && value != "en" {
+			return usageErr("", "ui_language is auto, zh or en, not %q.", value)
+		}
+	case "report_time":
+		if _, _, err := parseClock(value); err != nil {
+			return usageErr("", "report_time is HH:MM, not %q.", value)
+		}
+	}
+	return nil
+}
+
+func parseClock(s string) (int, int, error) {
+	h, m, ok := strings.Cut(s, ":")
+	hh, err1 := strconv.Atoi(h)
+	mm, err2 := strconv.Atoi(m)
+	if !ok || err1 != nil || err2 != nil || hh < 0 || hh > 23 || mm < 0 || mm > 59 {
+		return 0, 0, fmt.Errorf("bad clock %q", s)
+	}
+	return hh, mm, nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func expandPath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		h, _ := os.UserHomeDir()
+		p = filepath.Join(h, strings.TrimPrefix(p, "~"))
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}

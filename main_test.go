@@ -1,0 +1,658 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// sandbox points Daybook at an empty home and a summarizer that needs no
+// model, and returns the config tests start from.
+func sandbox(t *testing.T) Config {
+	t.Helper()
+	t.Setenv("DAYBOOK_HOME", t.TempDir())
+	cfg := defaultConfig()
+	cfg.Role, cfg.Host = "hub", "mac"
+	// No test may reach a real model: the daily command is replaced by each
+	// test that needs one, and reviews fall back to it.
+	cfg.SummarizerCmd, cfg.ReviewCmd, cfg.ChatCmd = "none", "", "none"
+	cfg.Disabled = []string{"lark", "cadence"}
+	cfg.ClaudeDir = filepath.Join(t.TempDir(), "claude")
+	return cfg
+}
+
+func TestCleanPrompt(t *testing.T) {
+	cases := map[string]string{
+		"<system-reminder>x\ny</system-reminder>\n  fix the   bug\n":                "fix the bug",
+		"<command-name>/clear</command-name>":                                       "",
+		"[Request interrupted by user]":                                             "",
+		"This session is being continued from a previous conversation that ran out": "",
+		internalMarker + " Write a personal daily work report":                      "",
+		"好的 发布吧": "好的 发布吧",
+	}
+	for in, want := range cases {
+		if got := cleanPrompt(in, 300); got != want {
+			t.Errorf("cleanPrompt(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := cleanPrompt("一二三四五六", 4); got != "一二三四…" {
+		t.Errorf("truncation counts runes, got %q", got)
+	}
+}
+
+func TestReadSessionKeepsOnlyTypedPrompts(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "abc.jsonl")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-12-19T20:00:00.000Z","cwd":"/a","gitBranch":"main","message":{"content":[{"type":"text","text":"add pagination"}]}}`,
+		`{"type":"user","timestamp":"2026-12-19T20:01:00.000Z","cwd":"/a","message":{"content":[{"type":"tool_result","content":"out"}]}}`,
+		`{"type":"user","timestamp":"2026-12-19T20:02:00.000Z","cwd":"/a","isSidechain":true,"message":{"content":"subagent prompt"}}`,
+		`{"type":"user","timestamp":"2026-12-19T20:03:00.000Z","cwd":"/a","isCompactSummary":true,"message":{"content":"summary"}}`,
+		`{"type":"assistant","timestamp":"2026-12-19T20:04:00.000Z","message":{"content":[{"type":"text","text":"mentions \"type\":\"user\""}]}}`,
+		`{"type":"user","timestamp":"2026-12-19T20:05:00.000Z","cwd":"/b","message":{"content":"plain string prompt"}}`,
+		`{"type":"user","timestamp":"2026-12-19T20:06:00.000Z","cwd":"/b","message":{"content":"second in b"}}`,
+		`{"type":"user","timestamp":"2026-12-25T20:00:00.000Z","cwd":"/a","message":{"content":"outside the window"}}`,
+		`{"type":"assistant","timestamp":"2026-12-19T20:07:00.000Z","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/b/src/main.go"}},{"type":"tool_use","name":"Read","input":{"file_path":"/b/README.md"}},{"type":"tool_use","name":"Write","input":{"file_path":"/elsewhere/x.txt"}}]}}`,
+		`{"type":"assistant","timestamp":"2026-12-19T20:08:00.000Z","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/b/src/main.go"}}]}}`,
+		`garbage`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	s := readSession(path, from, from.AddDate(0, 0, 1), 300)
+	if len(s.Prompts) != 3 {
+		t.Fatalf("got %d prompts, want 3: %+v", len(s.Prompts), s.Prompts)
+	}
+	if strings.Join(s.Files, " ") != "src/main.go /elsewhere/x.txt" {
+		t.Errorf("changed files = %v; want each written file once, reads left out", s.Files)
+	}
+	if s.ID != "abc" || s.Cwd != "/b" {
+		t.Errorf("session filed as id=%q cwd=%q; want abc and /b, where most prompts were typed", s.ID, s.Cwd)
+	}
+}
+
+func TestLarkEventsToleratesEnvelopes(t *testing.T) {
+	doc := `{"ok":true,"data":{"items":[
+		{"summary":"Standup","start_time":{"timestamp":"1797700000"},"end_time":{"timestamp":"1797701800"}},
+		{"summary":"Offsite","start_time":{"date":"2026-12-19"},"end_time":{"date":"2026-12-20"}},
+		{"summary":"Cancelled","status":"cancelled","start_time":{"timestamp":"1797700000"}},
+		{"summary":"ISO","start":"2026-12-19T10:00:00+08:00","end":"2026-12-19T11:00:00+08:00"}
+	]}}`
+	var v any
+	if err := json.Unmarshal([]byte(doc), &v); err != nil {
+		t.Fatal(err)
+	}
+	var events []Event
+	larkEvents(v, &events)
+	if len(events) != 3 {
+		t.Fatalf("got %d events, want 3: %+v", len(events), events)
+	}
+	if !events[1].AllDay || events[0].End.Sub(events[0].Start) != 30*time.Minute {
+		t.Errorf("times misread: %+v", events)
+	}
+}
+
+func TestSplitDayFilesByLocalDay(t *testing.T) {
+	from, _, _ := dayWindow("2026-12-19")
+	b := Bundle{Host: "h", Sessions: []Session{{ID: "s", Prompts: []Prompt{
+		{Time: from.Add(-time.Minute), Text: "yesterday"},
+		{Time: from.Add(time.Hour), Text: "today"},
+	}}}, Notes: []Note{
+		{ID: "a", Time: from.Add(2 * time.Hour), Text: "today"},
+		{ID: "b", Time: from.Add(2 * time.Hour), Date: "2026-12-17", Text: "filed back"},
+	}}
+	day := splitDay(b, "2026-12-19")
+	if len(day.Sessions) != 1 || len(day.Sessions[0].Prompts) != 1 || day.Sessions[0].Prompts[0].Text != "today" {
+		t.Errorf("sessions: %+v", day.Sessions)
+	}
+	if len(day.Notes) != 1 || day.Notes[0].ID != "a" {
+		t.Errorf("notes: %+v", day.Notes)
+	}
+	if back := splitDay(b, "2026-12-17"); len(back.Notes) != 1 || back.Notes[0].ID != "b" {
+		t.Errorf("a note with a date belongs to that date: %+v", back.Notes)
+	}
+}
+
+// fakeModel makes the summarizer a shell command that says which prompt it got.
+func fakeModel(t *testing.T, cfg *Config) string {
+	t.Helper()
+	calls := filepath.Join(t.TempDir(), "calls")
+	cfg.SummarizerCmd = `cat > /dev/null; echo x >> ` + calls + `; echo "## Summary"; echo "generated"`
+	return calls
+}
+
+func callCount(path string) int {
+	raw, _ := os.ReadFile(path)
+	return strings.Count(string(raw), "x")
+}
+
+func TestBuildNeverOverwritesAnEdit(t *testing.T) {
+	cfg := sandbox(t)
+	calls := fakeModel(t, &cfg)
+	date := "2026-12-19"
+	from, _, _ := dayWindow(date)
+	rec := Bundle{Host: "mac", Date: date, Notes: []Note{{ID: "n1", Time: from.Add(time.Hour), Text: "first"}}}
+	if err := writeRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	step := func(want string, wantCalls int) {
+		t.Helper()
+		r, err := buildDay(cfg, date, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Action != want || callCount(calls) != wantCalls {
+			t.Fatalf("action %q after %d model calls; want %q after %d", r.Action, callCount(calls), want, wantCalls)
+		}
+	}
+	step("written", 1)
+	step("unchanged", 1) // nothing new: no model call
+
+	rec.Notes = append(rec.Notes, Note{ID: "n2", Time: from.Add(2 * time.Hour), Text: "second"})
+	_ = writeRecord(rec)
+	step("rewritten", 2) // new material, untouched report
+
+	edited := "# mine\n\nhand-written line\n"
+	_ = writeFile(reportPath(date), []byte(edited))
+	step("unchanged", 2) // an edit alone triggers nothing
+
+	rec.Notes = append(rec.Notes, Note{ID: "n3", Time: from.Add(3 * time.Hour), Text: "third"})
+	_ = writeRecord(rec)
+	step("appended", 3)
+	rec.Notes = append(rec.Notes, Note{ID: "n4", Time: from.Add(4 * time.Hour), Text: "fourth"})
+	_ = writeRecord(rec)
+	step("appended", 4) // still appended: the edit is remembered
+
+	got, _ := os.ReadFile(reportPath(date))
+	if !strings.HasPrefix(string(got), edited) {
+		t.Fatalf("the edited text was changed:\n%s", got)
+	}
+}
+
+func TestBuildWithNothingCollectedCallsNoModel(t *testing.T) {
+	cfg := sandbox(t)
+	calls := fakeModel(t, &cfg)
+	r, err := buildDay(cfg, "2026-12-20", false, false)
+	if err != nil || r.Action != "empty" || callCount(calls) != 0 || fileExists(reportPath("2026-12-20")) {
+		t.Fatalf("got %+v, err %v, calls %d", r, err, callCount(calls))
+	}
+}
+
+func TestSummarizerFailureLeavesNoReport(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.SummarizerCmd = `echo "Failed to authenticate" >&2; exit 1`
+	date := "2026-12-19"
+	from, _, _ := dayWindow(date)
+	_ = writeRecord(Bundle{Host: "mac", Date: date, Notes: []Note{{ID: "n", Time: from, Text: "x"}}})
+	if _, err := buildDay(cfg, date, false, false); err == nil || !strings.Contains(err.Error(), "Failed to authenticate") {
+		t.Fatalf("want the summarizer's own message, got %v", err)
+	}
+	if fileExists(reportPath(date)) {
+		t.Fatal("a failed summary must not be saved as a report")
+	}
+}
+
+func TestFitMaterialStaysUnderTheLimit(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.MaxInputChars = 3000
+	from, _, _ := dayWindow("2026-12-19")
+	var prompts []Prompt
+	for i := 0; i < 200; i++ {
+		prompts = append(prompts, Prompt{Time: from.Add(time.Duration(i) * time.Minute), Text: strings.Repeat("字", 250)})
+	}
+	text := fitMaterial(cfg, "2026-12-19", []Bundle{{Host: "mac", Sessions: []Session{{ID: "s", Project: "p", Prompts: prompts}}}})
+	if n := len([]rune(text)); n > 3000 {
+		t.Fatalf("material is %d characters, over the 3000 limit", n)
+	}
+	if !strings.Contains(text, "more prompts left out") {
+		t.Error("the cut should be stated, not silent")
+	}
+}
+
+func TestConfigSet(t *testing.T) {
+	cfg := sandbox(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(configSet(&cfg, "language", "zh", "set"))
+	must(configSet(&cfg, "catchup_days", "3", "set"))
+	must(configSet(&cfg, "disabled_sources", "lark", "set"))
+	must(configSet(&cfg, "disabled_sources", "git", "add"))
+	must(configSet(&cfg, "disabled_sources", "lark", "rm"))
+	if cfg.Language != "zh" || cfg.CatchupDays != 3 || len(cfg.Disabled) != 1 || cfg.Disabled[0] != "git" {
+		t.Errorf("config after edits: %+v", cfg)
+	}
+	for _, bad := range [][3]string{{"role", "boss", "set"}, {"report_time", "25:00", "set"}, {"port", "x", "set"}, {"nope", "1", "set"}, {"language", "zh", "add"}} {
+		if err := configSet(&cfg, bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("config %s %s=%s should be refused", bad[2], bad[0], bad[1])
+		}
+	}
+}
+
+func TestParseCommandLine(t *testing.T) {
+	cmds := commands()
+	cmd, rest := findCmd(cmds, []string{"remote", "add", "me@box", "--name=dev", "--json"})
+	if cmd == nil || strings.Join(cmd.Path, " ") != "remote add" {
+		t.Fatalf("resolved to %+v", cmd)
+	}
+	ctx, err := parse(cmd, rest)
+	if err != nil || ctx.Arg(0) != "me@box" || ctx.Str("name") != "dev" || !ctx.JSON {
+		t.Fatalf("parsed %+v, err %v", ctx, err)
+	}
+	for _, bad := range [][]string{{"note"}, {"note", "a", "b"}, {"note", "a", "--nope"}, {"note", "a", "--date"}} {
+		cmd, rest := findCmd(cmds, bad)
+		if _, err := parse(cmd, rest); err == nil {
+			t.Errorf("%v should be a usage error", bad)
+		} else if ce, ok := err.(*CLIError); !ok || ce.Code != exitUsage || ce.Hint == "" {
+			t.Errorf("%v: want exit code 2 with a hint, got %+v", bad, err)
+		}
+	}
+}
+
+func TestSchemaCoversEveryCommand(t *testing.T) {
+	raw, err := json.Marshal(schema(commands()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range commands() {
+		if c.Run == nil || c.Summary == "" {
+			t.Errorf("%s has no handler or no summary", c.name())
+		}
+		if !strings.Contains(string(raw), `"`+c.name()+`"`) {
+			t.Errorf("%s is missing from the schema", c.name())
+		}
+	}
+}
+
+func TestOpenItemsAndSummary(t *testing.T) {
+	marked := "# 2026-12-18 Friday\n\n## 摘要\n今天做了甲和乙。\n\n## 工作\n- 甲\n\n" + openMarker + "\n## 随便什么标题\n- 远程还没测\n  - 子项不算\n- [ ] **看板**以后做\n"
+	if got := openItems(marked); len(got) != 2 || got[0] != "远程还没测" || got[1] != "**看板**以后做" {
+		t.Errorf("with a marker: %q", got)
+	}
+	if got := summaryOf(marked); got != "今天做了甲和乙。" {
+		t.Errorf("summary: %q", got)
+	}
+	// A report from before the marker is recognised by its heading.
+	old := "## 今日摘要\nx\n\n## 完成的工作\n- a\n\n## 遗留事项\n- 一件事\n"
+	if got := openItems(old); len(got) != 1 || got[0] != "一件事" {
+		t.Errorf("by heading: %q", got)
+	}
+	if got := openItems("## 摘要\nx\n\n## 工作\n- a\n"); got != nil {
+		t.Errorf("a report with no open items yields none, got %q", got)
+	}
+}
+
+func TestCarryoverHidesHandledItems(t *testing.T) {
+	cfg := sandbox(t)
+	_ = writeFile(reportPath("2026-12-18"), []byte("## 摘要\n昨天。\n\n"+openMarker+"\n## 遗留\n- 第一件\n- 第二件\n"))
+	_ = writeFile(reportPath("2026-12-15"), []byte("## 遗留\n- 更早的\n"))
+	items := carryover("2026-12-21")["items"].([]CarryItem)
+	if len(items) != 2 || carryover("2026-12-21")["date"] != "2026-12-18" {
+		t.Fatalf("want the two items of the latest earlier report, got %+v", items)
+	}
+	if _, err := resolveCarry(cfg, "2026-12-18", items[0].ID, "dismiss"); err != nil {
+		t.Fatal(err)
+	}
+	left := carryover("2026-12-21")["items"].([]CarryItem)
+	if len(left) != 1 || left[0].Text != "第二件" {
+		t.Errorf("after dismissing the first: %+v", left)
+	}
+	if _, err := resolveCarry(cfg, "2026-12-18", "nope", "dismiss"); err == nil {
+		t.Error("an unknown item should be refused")
+	}
+}
+
+func TestNotesShowAsPendingUntilBuilt(t *testing.T) {
+	cfg := sandbox(t)
+	fakeModel(t, &cfg)
+	date := time.Now().Format(dateFmt)
+	n := Note{ID: "n1", Time: time.Now(), Text: "开了评审会"}
+	_ = appendJSONL(notesPath(), n)
+	if got := dayNotes(cfg, date); len(got) != 1 || !got[0].Pending || !got[0].Local {
+		t.Fatalf("a new note is pending at once: %+v", got)
+	}
+	_ = writeRecord(Bundle{Host: cfg.Host, Date: date, Notes: []Note{n}})
+	if _, err := buildDay(cfg, date, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := dayNotes(cfg, date); len(got) != 1 || got[0].Pending {
+		t.Fatalf("after the build it is in the report: %+v", got)
+	}
+	if err := removeNote(cfg, date, "n1"); err != nil || len(dayNotes(cfg, date)) != 0 {
+		t.Fatalf("removal: err %v, notes %+v", err, dayNotes(cfg, date))
+	}
+}
+
+func TestChatPassesContextAndResumes(t *testing.T) {
+	cfg := sandbox(t)
+	seen := filepath.Join(t.TempDir(), "seen")
+	script := filepath.Join(t.TempDir(), "fake-agent.sh")
+	// A stand-in that records its arguments and input, and answers like Claude Code does.
+	body := "#!/bin/sh\necho \"ARGS:$*\" >> " + seen + "\ncat >> " + seen + "\necho >> " + seen + "\n" +
+		`echo '{"result":"done","session_id":"0f0f0f0f-aaaa-bbbb-cccc-121212121212"}'` + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ChatCmd = script
+	r, err := chat(cfg, "补一下周三的日报", "", "2026-12-16")
+	if err != nil || r.Reply != "done" || r.Session == "" {
+		t.Fatalf("first turn: %+v, %v", r, err)
+	}
+	if _, err := chat(cfg, "再短一点", r.Session, "2026-12-16"); err != nil {
+		t.Fatal(err)
+	}
+	// Something that is not a session id must never reach the shell.
+	if _, err := chat(cfg, "third", "abc; echo INJECTED", "2026-12-16"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(seen)
+	log := string(raw)
+	if !strings.Contains(log, "2026-12-16") || !strings.Contains(log, "daybook schema") || !strings.Contains(log, "补一下周三的日报") {
+		t.Errorf("the first turn should carry the briefing and the date being viewed:\n%s", log)
+	}
+	if strings.Count(log, "--resume") != 1 || !strings.Contains(log, "--resume 0f0f0f0f-aaaa-bbbb-cccc-121212121212") {
+		t.Errorf("only a well-formed session id is resumed:\n%s", log)
+	}
+	if strings.Count(log, "You are the assistant") != 2 {
+		t.Errorf("the briefing opens a new conversation and is not repeated on a resumed one:\n%s", log)
+	}
+}
+
+func TestChatCannotChangeWhatDaybookExecutes(t *testing.T) {
+	cfg := sandbox(t)
+	t.Setenv("DAYBOOK_CHAT", "1")
+	for _, key := range []string{"summarizer_cmd", "review_cmd", "chat_cmd", "update_repo"} {
+		if err := configSet(&cfg, key, "some-other-command", "set"); err == nil {
+			t.Errorf("%s must not be settable from the chat box", key)
+		}
+	}
+	if err := configSet(&cfg, "language", "zh", "set"); err != nil {
+		t.Errorf("ordinary settings stay changeable: %v", err)
+	}
+}
+
+func TestProjectTimelineComesFromReports(t *testing.T) {
+	cfg := sandbox(t)
+	from, _, _ := dayWindow("2026-12-18")
+	for i, date := range []string{"2026-12-18", "2026-12-19"} {
+		at := from.AddDate(0, 0, i).Add(10 * time.Hour)
+		_ = writeRecord(Bundle{Host: cfg.Host, Date: date,
+			Sessions: []Session{{ID: "s" + date, Project: "Cadence", Prompts: []Prompt{{Time: at, Text: "x"}, {Time: at.Add(time.Minute), Text: "y"}}}},
+			Commits:  []Commit{{Project: "Cadence", Hash: "h" + date, Time: at}, {Project: "site", Hash: "w" + date, Time: at}}})
+	}
+	_ = writeFile(reportPath("2026-12-19"), []byte("## 工作\n### cadence\n- 发布 0.14\n  - 细节\n### Invented Heading\n- 不算项目\n\n"+openMarker+"\n## 遗留\n- x\n"))
+
+	list := listProjects(cfg)
+	if len(list) != 2 || list[0].Name != "Cadence" || list[0].Days != 2 || list[0].Prompts != 4 || list[0].Commits != 2 {
+		t.Fatalf("projects come from records, busiest first: %+v", list)
+	}
+	d, ok := projectDetail(cfg, "Cadence")
+	if !ok || len(d.Timeline) != 2 || d.Timeline[0].Date != "2026-12-19" {
+		t.Fatalf("timeline newest first: %+v", d.Timeline)
+	}
+	if got := strings.Join(d.Timeline[0].Lines, "|"); got != "- 发布 0.14|  - 细节" {
+		t.Errorf("lines under the project heading, whatever its case: %q", got)
+	}
+	if _, ok := projectDetail(cfg, "Invented Heading"); ok {
+		t.Error("a heading the model wrote is not a project")
+	}
+
+	if err := saveRoadmap(cfg, "Cadence", "## Next\n- 日历同步\n"); err != nil {
+		t.Fatal(err)
+	}
+	calls := fakeModel(t, &cfg)
+	draft, err := draftRoadmap(cfg, "Cadence")
+	if err != nil || draft == "" || callCount(calls) != 1 {
+		t.Fatalf("draft: %q, %v, %d calls", draft, err, callCount(calls))
+	}
+	if d, _ := projectDetail(cfg, "Cadence"); !strings.Contains(d.Roadmap, "日历同步") {
+		t.Errorf("drafting must not overwrite the saved roadmap: %q", d.Roadmap)
+	}
+	if _, err := draftRoadmap(cfg, "site"); err == nil {
+		t.Error("a project no report mentions has nothing to draft from")
+	}
+}
+
+func TestParsePeriod(t *testing.T) {
+	cases := map[string][3]string{
+		"2026":    {"2026", "2026-01-01", "2026-12-31"},
+		"2026-Q4": {"2026-Q4", "2026-10-01", "2026-12-31"},
+		"2026q1":  {"2026-Q1", "2026-01-01", "2026-03-31"},
+		"2028-02": {"2028-02", "2028-02-01", "2028-02-29"},
+	}
+	for in, want := range cases {
+		p, err := parsePeriod(in)
+		if err != nil || p.Name != want[0] || p.From != want[1] || p.To != want[2] {
+			t.Errorf("parsePeriod(%q) = %+v, %v; want %v", in, p, err, want)
+		}
+	}
+	for _, bad := range []string{"2026-Q5", "2026-13", "q4", ""} {
+		if _, err := parsePeriod(bad); err == nil {
+			t.Errorf("parsePeriod(%q) should fail", bad)
+		}
+	}
+	if p, err := parsePeriod("last-quarter"); err != nil || p.Kind != "quarter" || p.To >= time.Now().Format(dateFmt) {
+		t.Errorf("last-quarter ends before today: %+v, %v", p, err)
+	}
+}
+
+func TestSummaryIsWrittenFromReportsAndKept(t *testing.T) {
+	cfg := sandbox(t)
+	seen := filepath.Join(t.TempDir(), "prompt")
+	cfg.SummarizerCmd = "cat > " + seen + `; echo "## 概览"; echo "written"`
+	_ = writeFile(reportPath("2026-10-05"), []byte("# d\n\n## 摘要\n十月做了甲。\n\n## 工作\n### Cadence\n- 甲\n\n"+openMarker+"\n## 遗留\n- 十月的旧遗留\n"))
+	_ = writeFile(reportPath("2026-12-19"), []byte("# d\n\n## 摘要\n十二月做了乙。\n"))
+	_ = writeFile(reportPath("2026-07-01"), []byte("# d\n\n## 摘要\n第三季度的事。\n"))
+	_ = writeRecord(Bundle{Host: cfg.Host, Date: "2026-12-19", Commits: []Commit{{Project: "Cadence", Hash: "h", Time: time.Now()}}})
+
+	q4, _ := parsePeriod("2026-Q4")
+	res, err := buildSummary(cfg, q4, false)
+	if err != nil || res["reports"] != 2 {
+		t.Fatalf("Q4 is written from its two reports: %+v, %v", res, err)
+	}
+	prompt, _ := os.ReadFile(seen)
+	p := string(prompt)
+	if !strings.Contains(p, "十月做了甲") || !strings.Contains(p, "十二月做了乙") || strings.Contains(p, "第三季度的事") {
+		t.Errorf("only the period's reports are sent")
+	}
+	if strings.Contains(p, "十月的旧遗留") {
+		t.Errorf("a day's open items are left out of a period review")
+	}
+	if !strings.Contains(p, "Cadence: 1 days") {
+		t.Errorf("activity figures are given to the model:\n%s", p)
+	}
+	if _, err := buildSummary(cfg, q4, false); err == nil {
+		t.Error("an existing summary is not overwritten without force")
+	}
+
+	// The year uses the quarter's summary in place of that quarter's days.
+	year, _ := parsePeriod("2026")
+	if _, err := buildSummary(cfg, year, false); err != nil {
+		t.Fatal(err)
+	}
+	prompt, _ = os.ReadFile(seen)
+	p = string(prompt)
+	if !strings.Contains(p, "Summary of 2026-Q4") || strings.Contains(p, "十二月做了乙") || !strings.Contains(p, "第三季度的事") {
+		t.Errorf("year input: quarter summary for Q4, daily reports for the rest:\n%s", p)
+	}
+
+	empty, _ := parsePeriod("2025")
+	if _, err := buildSummary(cfg, empty, false); err == nil {
+		t.Error("a period with no reports has nothing to summarise")
+	}
+	names := []string{}
+	for _, pi := range listPeriods() {
+		names = append(names, pi.Name)
+	}
+	if got := strings.Join(names, " "); got != "2026 2026-Q4 2026-Q3 2026-12 2026-10 2026-07" {
+		t.Errorf("periods, year first then quarters then months: %s", got)
+	}
+}
+
+func TestReviewsUseTheirOwnModel(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.SummarizerCmd = `cat >/dev/null; echo daily`
+	cfg.ReviewCmd = `cat >/dev/null; echo strong`
+	if out, _ := review(cfg, "x"); out != "strong" {
+		t.Errorf("review used %q", out)
+	}
+	if out, _ := summarize(cfg, "x"); out != "daily" {
+		t.Errorf("the daily report used %q", out)
+	}
+	cfg.ReviewCmd = ""
+	if out, _ := review(cfg, "x"); out != "daily" {
+		t.Errorf("an empty review_cmd falls back to the summarizer, got %q", out)
+	}
+}
+
+func TestConfigListCarriesRecommendations(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.Disabled = nil
+	cfg.ClaudeDir = ""
+	cfg.SummarizerCmd, cfg.ReviewCmd = defaultSummarizer, "my-wrapper"
+	byKey := map[string]ConfigKey{}
+	for _, k := range configKeys(cfg) {
+		byKey[k.Key] = k
+	}
+	if k := byKey["review_cmd"]; !k.Changed || k.Default != defaultReviewCmd || !strings.Contains(k.Help, "stronger model") {
+		t.Errorf("a changed setting shows what is recommended and why: %+v", k)
+	}
+	if k := byKey["summarizer_cmd"]; k.Changed || k.Default != defaultSummarizer {
+		t.Errorf("an untouched setting is not marked: %+v", k)
+	}
+	if byKey["host"].Changed {
+		t.Error("the machine's name is not something to recommend")
+	}
+	if err := configReset(&cfg, "review_cmd"); err != nil || cfg.ReviewCmd != defaultReviewCmd {
+		t.Errorf("reset: %v, %q", err, cfg.ReviewCmd)
+	}
+}
+
+func TestNewerThan(t *testing.T) {
+	yes := [][2]string{{"0.2.0", "0.1.9"}, {"v1.0.0", "0.14.2"}, {"0.1.0", "0.1.0-dev"}, {"0.10.0", "0.9.0"}, {"0.1.1", "0.1"}}
+	no := [][2]string{{"0.1.0", "0.1.0"}, {"0.1.0-dev", "0.1.0"}, {"0.1.9", "0.2.0"}, {"garbage", "0.1.0"}, {"0.1.0", "abc123"}}
+	for _, c := range yes {
+		if !newerThan(c[0], c[1]) {
+			t.Errorf("%s should replace %s", c[0], c[1])
+		}
+	}
+	for _, c := range no {
+		if newerThan(c[0], c[1]) {
+			t.Errorf("%s should not replace %s", c[0], c[1])
+		}
+	}
+}
+
+// releaseServer publishes one release of the command-line tool, signed with
+// a key made for the test, and returns its feed address.
+func releaseServer(t *testing.T, version string, tamper bool) string {
+	t.Helper()
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	old := trustedKeys
+	trustedKeys = []string{base64.StdEncoding.EncodeToString(pub)}
+	t.Cleanup(func() { trustedKeys = old })
+
+	// The "new version" is a script that reports the version it claims to be.
+	stage := t.TempDir()
+	dir := filepath.Join(stage, "daybook-macos-"+runtime.GOARCH)
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "daybook"), []byte("#!/bin/sh\necho "+version+"\n"), 0o755)
+	name := "daybook-" + version + "-macos-" + runtime.GOARCH + ".tar.gz"
+	if out, err := exec.Command("tar", "-C", stage, "-czf", filepath.Join(stage, name), filepath.Base(dir)).CombinedOutput(); err != nil {
+		t.Fatalf("tar: %v %s", err, out)
+	}
+	archive, _ := os.ReadFile(filepath.Join(stage, name))
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, archive))
+	if tamper {
+		archive = append(archive, 0)
+	}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"tag_name":"v%s","body":"notes","html_url":"x","assets":[{"name":"%s","browser_download_url":"%s/a"},{"name":"%s.sig","browser_download_url":"%s/s"}]}`,
+			version, name, srv.URL, name, srv.URL)
+	})
+	mux.HandleFunc("/a", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(archive) })
+	mux.HandleFunc("/s", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(sig)) })
+	return srv.URL + "/feed"
+}
+
+// installedCopy stands in for the running binary, so an update replaces a
+// file in a temp folder rather than the test itself.
+func installedCopy(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "bin", "daybook")
+	_ = os.MkdirAll(filepath.Dir(bin), 0o755)
+	_ = os.WriteFile(bin, []byte("#!/bin/sh\necho old\n"), 0o755)
+	oldSelf, oldPost := selfForUpdate, postInstall
+	selfForUpdate = func() string { return bin }
+	postInstall = func(install, string) {}
+	t.Cleanup(func() { selfForUpdate, postInstall = oldSelf, oldPost })
+	return bin
+}
+
+func TestUpdateInstallsASignedRelease(t *testing.T) {
+	cfg := sandbox(t)
+	bin := installedCopy(t)
+	t.Setenv("DAYBOOK_UPDATE_FEED", releaseServer(t, "99.0.0", false))
+
+	if info := checkUpdate(cfg); !info.Available || info.Latest != "99.0.0" || info.Error != "" {
+		t.Fatalf("check: %+v", info)
+	}
+	res, err := applyUpdate(cfg)
+	if err != nil || res["updated"] != true {
+		t.Fatalf("install: %+v, %v", res, err)
+	}
+	if got, _ := exec.Command(bin, "--version").Output(); strings.TrimSpace(string(got)) != "99.0.0" {
+		t.Errorf("the installed binary now reports %q", got)
+	}
+	if kept, _ := exec.Command(res["kept"].(string)).Output(); strings.TrimSpace(string(kept)) != "old" {
+		t.Errorf("the replaced version is kept as a backup, got %q", kept)
+	}
+}
+
+func TestUpdateRefusesAnUnsignedOrOlderRelease(t *testing.T) {
+	cfg := sandbox(t)
+	bin := installedCopy(t)
+	t.Setenv("DAYBOOK_UPDATE_FEED", releaseServer(t, "99.0.0", true))
+	if _, err := applyUpdate(cfg); err == nil || !strings.Contains(err.Error(), "not signed") {
+		t.Fatalf("a download that does not match its signature must be refused, got %v", err)
+	}
+	if got, _ := exec.Command(bin).Output(); strings.TrimSpace(string(got)) != "old" {
+		t.Errorf("a refused update must leave the installed version alone, got %q", got)
+	}
+
+	t.Setenv("DAYBOOK_UPDATE_FEED", releaseServer(t, "0.0.1", false))
+	res, err := applyUpdate(cfg)
+	if err != nil || res["updated"] != false {
+		t.Errorf("an older release is not installed: %+v, %v", res, err)
+	}
+}
+
+func TestSwapDirRestoresOnFailure(t *testing.T) {
+	root := t.TempDir()
+	old, backup := filepath.Join(root, "App"), filepath.Join(root, "backup", "App-old")
+	_ = os.MkdirAll(old, 0o755)
+	_ = os.WriteFile(filepath.Join(old, "v"), []byte("old"), 0o644)
+	if err := swapDir(old, filepath.Join(root, "does-not-exist"), backup); err == nil {
+		t.Fatal("a missing new version must fail")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(old, "v")); string(raw) != "old" {
+		t.Errorf("the old version must be back in place, found %q", raw)
+	}
+}

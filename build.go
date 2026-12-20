@@ -1,0 +1,454 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// BuildMeta records what a report was written from, so a later run can tell
+// new material from old and an edited report from an untouched one.
+type BuildMeta struct {
+	BuiltAt    time.Time `json:"builtAt"`
+	ReportHash string    `json:"reportHash"`
+	Items      []string  `json:"items"`
+	Summarizer string    `json:"summarizer"`
+	// Edited stays true once a person's changes were found, so every later
+	// update appends and none rewrites.
+	Edited bool `json:"edited,omitempty"`
+}
+
+func hashOf(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func readBuildMeta(date string) (BuildMeta, bool) {
+	var m BuildMeta
+	raw, err := os.ReadFile(buildPath(date))
+	if err != nil || json.Unmarshal(raw, &m) != nil {
+		return m, false
+	}
+	return m, true
+}
+
+// itemIDs names every piece of material in a day's records.
+func itemIDs(records []Bundle) []string {
+	var ids []string
+	for _, b := range records {
+		for _, s := range b.Sessions {
+			for _, p := range s.Prompts {
+				ids = append(ids, fmt.Sprintf("p:%s:%d", s.ID, p.Time.UnixMilli()))
+			}
+		}
+		for _, c := range b.Commits {
+			ids = append(ids, "c:"+c.Hash)
+		}
+		for _, n := range b.Notes {
+			ids = append(ids, "n:"+n.ID)
+		}
+		for _, e := range b.Events {
+			ids = append(ids, "e:"+e.Title+"@"+e.Start.UTC().Format(time.RFC3339))
+		}
+		for _, t := range b.Tasks {
+			ids = append(ids, "t:"+t.ID)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// onlyNew keeps the material whose id is not in seen.
+func onlyNew(records []Bundle, seen map[string]bool) []Bundle {
+	var out []Bundle
+	for _, b := range records {
+		nb := Bundle{Host: b.Host, Date: b.Date}
+		for _, s := range b.Sessions {
+			ns := s
+			ns.Prompts = nil
+			for _, p := range s.Prompts {
+				if !seen[fmt.Sprintf("p:%s:%d", s.ID, p.Time.UnixMilli())] {
+					ns.Prompts = append(ns.Prompts, p)
+				}
+			}
+			if len(ns.Prompts) > 0 {
+				nb.Sessions = append(nb.Sessions, ns)
+			}
+		}
+		for _, c := range b.Commits {
+			if !seen["c:"+c.Hash] {
+				nb.Commits = append(nb.Commits, c)
+			}
+		}
+		for _, n := range b.Notes {
+			if !seen["n:"+n.ID] {
+				nb.Notes = append(nb.Notes, n)
+			}
+		}
+		for _, e := range b.Events {
+			if !seen["e:"+e.Title+"@"+e.Start.UTC().Format(time.RFC3339)] {
+				nb.Events = append(nb.Events, e)
+			}
+		}
+		for _, t := range b.Tasks {
+			if !seen["t:"+t.ID] {
+				nb.Tasks = append(nb.Tasks, t)
+			}
+		}
+		if !nb.empty() {
+			out = append(out, nb)
+		}
+	}
+	return out
+}
+
+func clock(t time.Time) string { return t.In(time.Local).Format("15:04") }
+
+func cut(s string, n int) string {
+	if r := []rune(s); n > 0 && len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// renderMaterial lays a day's records out as text. promptChars and
+// maxPrompts shrink it when a day is too large to send whole.
+func renderMaterial(date string, records []Bundle, self string, promptChars, maxPrompts int) string {
+	var b strings.Builder
+	d, _ := time.ParseInLocation(dateFmt, date, time.Local)
+	fmt.Fprintf(&b, "Date: %s (%s)\n", date, d.Weekday())
+	section := func(title string) { fmt.Fprintf(&b, "\n## %s\n", title) }
+	hostTag := func(h string) string {
+		if h == self || h == "" {
+			return ""
+		}
+		return " @" + h
+	}
+
+	var events []Event
+	var tasks []Task
+	for _, r := range records {
+		events = append(events, r.Events...)
+		tasks = append(tasks, r.Tasks...)
+	}
+	if len(events) > 0 {
+		section("Calendar")
+		for _, e := range events {
+			if e.AllDay {
+				fmt.Fprintf(&b, "- all day: %s\n", e.Title)
+			} else {
+				fmt.Fprintf(&b, "- %s-%s %s\n", clock(e.Start), clock(e.End), e.Title)
+			}
+		}
+	}
+	if len(tasks) > 0 {
+		section("Tasks completed (task manager)")
+		for _, t := range tasks {
+			extra := ""
+			if t.Project != "" {
+				extra += " [" + t.Project + "]"
+			}
+			if t.Minutes > 0 {
+				extra += fmt.Sprintf(" (%d min tracked)", t.Minutes)
+			}
+			fmt.Fprintf(&b, "- %s%s\n", t.Title, extra)
+		}
+	}
+	first := true
+	for _, r := range records {
+		for _, n := range r.Notes {
+			if first {
+				section("Notes written by the user")
+				first = false
+			}
+			fmt.Fprintf(&b, "- %s%s\n", n.Text, hostTag(r.Host))
+		}
+	}
+	first = true
+	for _, r := range records {
+		for _, s := range r.Sessions {
+			if first {
+				section("AI coding sessions (only what the user asked for)")
+				first = false
+			}
+			branch := ""
+			if s.Branch != "" && s.Branch != "HEAD" {
+				branch = ", branch " + s.Branch
+			}
+			fmt.Fprintf(&b, "\n### %s%s (%s-%s%s)\n", s.Project, hostTag(r.Host),
+				clock(s.Prompts[0].Time), clock(s.Prompts[len(s.Prompts)-1].Time), branch)
+			prompts := s.Prompts
+			skipped := 0
+			if maxPrompts > 0 && len(prompts) > maxPrompts {
+				skipped = len(prompts) - maxPrompts
+				head := maxPrompts * 2 / 3
+				prompts = append(append([]Prompt{}, prompts[:head]...), prompts[len(prompts)-(maxPrompts-head):]...)
+			}
+			for _, p := range prompts {
+				fmt.Fprintf(&b, "- %s %s\n", clock(p.Time), cut(p.Text, promptChars))
+			}
+			if skipped > 0 {
+				fmt.Fprintf(&b, "- (%d more prompts left out)\n", skipped)
+			}
+			if n := len(s.Files); n > 0 {
+				shown := s.Files[:min(n, 10)]
+				more := ""
+				if n > len(shown) {
+					more = fmt.Sprintf(", and %d more", n-len(shown))
+				}
+				fmt.Fprintf(&b, "  Files the assistant created or changed here: %s%s\n", strings.Join(shown, ", "), more)
+			}
+		}
+	}
+	first = true
+	for _, r := range records {
+		byProject := map[string][]Commit{}
+		var order []string
+		for _, c := range r.Commits {
+			if _, ok := byProject[c.Project]; !ok {
+				order = append(order, c.Project)
+			}
+			byProject[c.Project] = append(byProject[c.Project], c)
+		}
+		for _, p := range order {
+			if first {
+				section("Commits")
+				first = false
+			}
+			fmt.Fprintf(&b, "\n### %s%s\n", p, hostTag(r.Host))
+			for _, c := range byProject[p] {
+				fmt.Fprintf(&b, "- %s %s\n", clock(c.Time), cut(c.Subject, 200))
+			}
+		}
+	}
+	return b.String()
+}
+
+// fitMaterial renders the day, shrinking prompts until it fits the limit.
+func fitMaterial(cfg Config, date string, records []Bundle) string {
+	steps := []struct{ chars, prompts int }{{0, 0}, {200, 0}, {200, 40}, {120, 24}, {80, 12}, {60, 6}}
+	var text string
+	for _, s := range steps {
+		text = renderMaterial(date, records, cfg.Host, s.chars, s.prompts)
+		if cfg.MaxInputChars <= 0 || len([]rune(text)) <= cfg.MaxInputChars {
+			return text
+		}
+	}
+	return string([]rune(text)[:cfg.MaxInputChars])
+}
+
+func languageRule(cfg Config) string {
+	if cfg.Language == "" || cfg.Language == "auto" {
+		return "Write in the language the user's own prompts and notes are mostly written in."
+	}
+	return "Write in this language: " + cfg.Language + "."
+}
+
+func instructionsPath() string { return filepath.Join(homeDir(), "instructions.md") }
+
+// userInstructions is what the user wants of their reports, in their own
+// words. It is added after the built-in rules and wins where they disagree,
+// so the built-in prompt can keep improving without anyone rewriting theirs.
+func userInstructions() string {
+	raw, _ := os.ReadFile(instructionsPath())
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return ""
+	}
+	return "\nThe user's own requirements for the report follow. Where they conflict with the rules above, follow these:\n\n" + text + "\n"
+}
+
+func reportPrompt(cfg Config, material string) string {
+	return internalMarker + ` Write a personal daily work report from the activity log below.
+
+Rules:
+- Output only the report body in Markdown. No preamble, no closing remarks, no top-level title.
+- ` + languageRule(cfg) + ` Section headings too.
+- Sections, in this order, leaving out any that would be empty:
+  1. a summary of the day in two to four sentences;
+  2. the work done, grouped by project, as bullets that state outcomes;
+  3. meetings and calendar events;
+  4. open items. Put the line ` + openMarker + ` by itself directly above this section's heading, and write each item as one top-level bullet that makes sense on its own.
+- Use level-2 headings (##) for sections and level-3 (###) for projects.
+- Write it as the user's own report. Never address the reader as "you" and never mention "the user", "the AI", "the log" or "the session".
+- The coding sessions list instructions the user gave an AI assistant. Infer what was worked on and what was achieved; do not replay the prompts one by one, and do not quote them.
+- Evidence that work was done: commits, completed tasks, and "files the assistant created or changed". Describe that work as done. Uncommitted file changes are still real work.
+- Say what happened, never what is missing. Do not write that there are no commits, no code, no record or no conclusion, and do not speculate about what was not done.
+- A project heading is the folder a session ran in. When the topic plainly has nothing to do with that project (general questions, research, chat), put it under one final group instead, in one or two bullets at most. Name that group with the word for "miscellaneous" in the report's language, never the English word unless the report is in English.
+- Completed tasks belong under the project they relate to; those that fit none go in that final group.
+- Open items: only things explicitly put off, said to be done later, or left broken at the end of the day. A question that was asked and answered is not an open item. At most five; leave the section out when unsure.
+- "@name" after an item means it happened on that remote machine; mention the machine only where it helps.
+- Never invent work, numbers or outcomes. Keep it concise: a reader should finish it in a minute.
+` + userInstructions() + `
+Activity log:
+
+` + material
+}
+
+func latePrompt(cfg Config, material string) string {
+	return internalMarker + ` A daily work report was already written. The activity below arrived afterwards.
+
+Write one short Markdown section that covers only this new activity:
+- Start with a level-2 heading (##) that means "Late additions".
+- Then a few bullets stating what was done, grouped by project where that helps.
+- ` + languageRule(cfg) + `
+- Output only that section. Do not invent anything the log does not support.
+` + userInstructions() + `
+New activity:
+
+` + material
+}
+
+// summarize sends a prompt to the configured command and returns its output.
+func summarize(cfg Config, prompt string) (string, error) {
+	cmdline := strings.TrimSpace(cfg.SummarizerCmd)
+	if cmdline == "" {
+		cmdline = defaultSummarizer
+	}
+	return runModel(cmdline, prompt)
+}
+
+// review sends a prompt to the command used for work that has to weigh many
+// days against each other: period reviews and roadmaps. It runs rarely, so it
+// defaults to a stronger model than the daily report does.
+func review(cfg Config, prompt string) (string, error) {
+	cmdline := strings.TrimSpace(cfg.ReviewCmd)
+	if cmdline == "" {
+		cmdline = strings.TrimSpace(cfg.SummarizerCmd)
+	}
+	if cmdline == "" || cmdline == "none" {
+		return "", fail("daybook config reset review_cmd", "reviews and roadmap drafts need a model, and none is configured.")
+	}
+	return runModel(cmdline, prompt)
+}
+
+func runModel(cmdline, prompt string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
+	// A neutral directory, so the model picks up no project instructions.
+	cmd.Dir = homeDir()
+	cmd.Stdin = strings.NewReader(prompt)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		detail := strings.TrimSpace(errb.String())
+		if detail == "" {
+			detail = strings.TrimSpace(out.String())
+		}
+		return "", fail("check it with `daybook doctor --model`; the commands are the settings summarizer_cmd and review_cmd",
+			"the model command failed (%v): %s", err, cut(detail, 300))
+	}
+	text := strings.TrimSpace(out.String())
+	if text == "" {
+		return "", fail("run `daybook doctor --model`", "the model command printed nothing.")
+	}
+	return text, nil
+}
+
+// BuildResult reports what building one day did.
+type BuildResult struct {
+	Date   string `json:"date"`
+	Action string `json:"action"` // written, rewritten, appended, unchanged, empty
+	Detail string `json:"detail,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Items  int    `json:"items"`
+}
+
+// buildDay writes or updates the report for one day from the stored records.
+//
+// A report is generated once. If material arrives later and the report was
+// not edited, it is regenerated; if it was edited, only the new material is
+// summarised and appended, so nothing a person wrote is lost.
+func buildDay(cfg Config, date string, force, noModel bool) (BuildResult, error) {
+	records := readRecords(date, cfg.Host)
+	ids := itemIDs(records)
+	res := BuildResult{Date: date, Items: len(ids), Path: reportPath(date)}
+
+	existing, readErr := os.ReadFile(reportPath(date))
+	hasReport := readErr == nil
+	meta, hasMeta := readBuildMeta(date)
+
+	if len(ids) == 0 {
+		res.Action, res.Detail = "empty", "nothing was collected for this day"
+		if !hasReport {
+			res.Path = ""
+		}
+		return res, nil
+	}
+	useModel := !noModel && strings.TrimSpace(cfg.SummarizerCmd) != "none"
+
+	d, _ := time.ParseInLocation(dateFmt, date, time.Local)
+	title := fmt.Sprintf("# %s %s\n\n", date, d.Weekday())
+	write := func(body, action string, edited bool) (BuildResult, error) {
+		if err := writeFile(reportPath(date), []byte(body)); err != nil {
+			return res, err
+		}
+		name := cfg.SummarizerCmd
+		if !useModel {
+			name = "none"
+		}
+		if err := writeJSON(buildPath(date), BuildMeta{BuiltAt: time.Now(), ReportHash: hashOf([]byte(body)), Items: ids, Summarizer: name, Edited: edited}); err != nil {
+			return res, err
+		}
+		res.Action = action
+		return res, nil
+	}
+	full := func(action string) (BuildResult, error) {
+		material := fitMaterial(cfg, date, records)
+		body := material
+		if useModel {
+			out, err := summarize(cfg, reportPrompt(cfg, material))
+			if err != nil {
+				return res, err
+			}
+			body = out
+		}
+		return write(title+strings.TrimSpace(body)+"\n", action, false)
+	}
+
+	if !hasReport {
+		return full("written")
+	}
+	if force {
+		return full("rewritten")
+	}
+	seen := map[string]bool{}
+	for _, id := range meta.Items {
+		seen[id] = true
+	}
+	fresh := onlyNew(records, seen)
+	if !hasMeta {
+		// A report with no build record was written by hand; leave it alone.
+		res.Action, res.Detail = "unchanged", "the report was written by hand; use --force to replace it"
+		return res, nil
+	}
+	if len(fresh) == 0 {
+		res.Action = "unchanged"
+		return res, nil
+	}
+	if !meta.Edited && hashOf(existing) == meta.ReportHash {
+		return full("rewritten")
+	}
+	material := fitMaterial(cfg, date, fresh)
+	section := "## Late additions\n\n" + material
+	if useModel {
+		out, err := summarize(cfg, latePrompt(cfg, material))
+		if err != nil {
+			return res, err
+		}
+		section = out
+	}
+	body := strings.TrimRight(string(existing), "\n") + "\n\n" + strings.TrimSpace(section) + "\n"
+	res.Detail = "the report had been edited, so new material was appended instead of rewriting it"
+	return write(body, "appended", true)
+}
