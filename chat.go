@@ -24,15 +24,20 @@ import (
 
 // defaultChatCmd runs Claude Code headless. It can read, list and search
 // the home folder, except keys and credentials, and run only daybook,
-// cadence and ls. It cannot write files or reach the network.
+// cadence and ls. It cannot write files or reach the network. Without
+// showThinkingSummaries Claude Code streams thinking blocks with no text.
 const defaultChatCmd = `claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
 	`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
 	`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
-	`--output-format stream-json --verbose`
+	`--settings '{"showThinkingSummaries":true}' --output-format stream-json --verbose`
 
 // oldChatCmds are earlier defaults; a config still holding one gets the
 // current default, since the user never chose it.
 var oldChatCmds = []string{
+	`claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
+		`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
+		`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
+		`--output-format stream-json --verbose`,
 	`claude -p --model {model} --effort {effort} --tools Bash Read Glob Grep --add-dir ~ ` +
 		`--allowedTools "Bash(daybook *)" "Bash(cadence *)" "Bash(ls *)" Read Glob Grep ` +
 		`--disallowedTools "Read(~/.ssh/**)" "Read(~/.aws/**)" "Read(~/.gnupg/**)" "Read(~/.config/gh/**)" "Read(~/.netrc)" "Read(~/.docker/config.json)" "Read(~/.kube/**)" "Read(~/.config/daybook/**)" "Read(~/Library/Keychains/**)" "Read(**/.env*)" "Read(**/*.pem)" "Read(**/*.key)" ` +
