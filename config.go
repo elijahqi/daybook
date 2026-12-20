@@ -40,6 +40,8 @@ type Config struct {
 	ChatEffort    string   `json:"chat_effort" help:"effort level the chat box uses, picked in the chat box; put in place of {effort} in chat_cmd"`
 	ChatModels    []string `json:"chat_models" help:"models offered in the chat box. Claude's aliases (haiku, sonnet, opus) always mean the newest model of that kind; a full model name works too"`
 	ChatEfforts   []string `json:"chat_efforts" help:"effort levels offered in the chat box"`
+	Listen        string   `json:"listen" help:"local answers only this computer; lan also answers other devices on your network that opened the access link from Settings (use it on networks you trust)"`
+	AccessToken   string   `json:"access_token,omitempty"` // the access code for lan; never listed
 	ChatModelsCmd string   `json:"chat_models_cmd" help:"optional command that prints the models to offer, one per line, for a wrapper that has its own; when set it replaces chat_models"`
 	Appearance    string   `json:"appearance" help:"auto follows the system's light or dark mode; light or dark fixes it. Colours and anything else are changed with a theme: daybook theme"`
 	Theme         string   `json:"theme" help:"theme of the web page; list them with daybook theme, switch with daybook theme use <id>"`
@@ -127,6 +129,7 @@ func defaultConfig() Config {
 		SummarizerCmd: defaultSummarizer,
 		ReviewCmd:     defaultReviewCmd,
 		ChatCmd:       defaultChatCmd,
+		Listen:        "local",
 		ChatModel:     "haiku",
 		ChatEffort:    "medium",
 		ChatModels:    []string{"haiku", "sonnet", "opus"},
@@ -350,7 +353,7 @@ func setConfigValue(cfg *Config, key, value, op string) error {
 // protectedSetting names the settings that decide what code Daybook runs or
 // installs. The chat assistant may not change them.
 func protectedSetting(key string) bool {
-	return key == "summarizer_cmd" || key == "review_cmd" || key == "chat_cmd" || key == "chat_models_cmd" || key == "update_repo"
+	return key == "summarizer_cmd" || key == "review_cmd" || key == "chat_cmd" || key == "chat_models_cmd" || key == "update_repo" || key == "listen"
 }
 
 // configReset puts one setting back to its recommended value.
@@ -389,6 +392,10 @@ func validateSetting(key, value string) error {
 	case "ui_language":
 		if value != "auto" && value != "zh" && value != "en" {
 			return usageErr("", "ui_language is auto, zh or en, not %q.", value)
+		}
+	case "listen":
+		if value != "local" && value != "lan" {
+			return usageErr("", "listen is local or lan, not %q.", value)
 		}
 	case "chat_model", "chat_effort":
 		if !choiceRe.MatchString(value) {

@@ -913,6 +913,7 @@ func TestProposals(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/proposals/"+ps[0].ID+"/apply", nil)
 	req.Host = "localhost:7788"
 	req.Header.Set("X-Daybook", "1")
+	req.RemoteAddr = "127.0.0.1:50000"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 || loadConfig().ChatCmd != "my-ai -p --model {model}" {
@@ -925,5 +926,50 @@ func TestProposals(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code == 200 {
 		t.Fatal("a proposal applies once")
+	}
+}
+
+func TestLANAccess(t *testing.T) {
+	cfg := sandbox(t)
+	_ = saveConfig(cfg)
+	h := newServer(7788)
+	get := func(host, remote, path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host, req.RemoteAddr = host, remote
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if get("localhost:7788", "127.0.0.1:1", "/api/days", nil).Code != 200 {
+		t.Fatal("this computer is always allowed")
+	}
+	if get("192.168.1.5:7788", "192.168.1.9:1", "/api/days", nil).Code != 401 {
+		t.Fatal("another device is refused while listen is local")
+	}
+	if get("evil.example:7788", "127.0.0.1:1", "/api/days", nil).Code != 401 {
+		t.Fatal("a rebound name is refused")
+	}
+	c := loadConfig()
+	c.Listen, c.AccessToken = "lan", "secret-code"
+	_ = saveConfig(c)
+	if get("192.168.1.5:7788", "192.168.1.9:1", "/api/days", nil).Code != 401 {
+		t.Fatal("lan still needs the code")
+	}
+	rec := get("192.168.1.5:7788", "192.168.1.9:1", "/day/2026-12-19?code=secret-code", nil)
+	if rec.Code != 302 || strings.Contains(rec.Header().Get("Location"), "code") {
+		t.Fatalf("the code sets a cookie and is dropped from the address: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	cookie := rec.Result().Cookies()[0]
+	if get("192.168.1.5:7788", "192.168.1.9:1", "/api/days", cookie).Code != 200 {
+		t.Fatal("with the cookie, the device is let in")
+	}
+	if get("192.168.1.5:7788", "192.168.1.9:1", "/api/days", &http.Cookie{Name: tokenCookie, Value: "wrong"}).Code != 401 {
+		t.Fatal("a wrong cookie is refused")
+	}
+	if strings.Contains(get("192.168.1.5:7788", "192.168.1.9:1", "/api/lan", cookie).Body.String(), "secret-code") {
+		t.Fatal("the code is never shown to another device")
 	}
 }

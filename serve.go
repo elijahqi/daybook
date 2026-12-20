@@ -29,8 +29,17 @@ func guard(port int, next http.Handler) http.Handler {
 		if err != nil {
 			host = r.Host
 		}
-		if host != "localhost" && host != "127.0.0.1" && host != "[::1]" && host != "::1" {
-			http.Error(w, "daybook only answers on localhost", http.StatusForbidden)
+		// This computer, by name localhost: always. Anything else (another
+		// device, or a page that rebound a DNS name) needs network access
+		// switched on and the access code; the code's cookie is bound to the
+		// address it was given for, so a rebound name never has it.
+		if !(isLocalHost(host) && fromLoopback(r)) && !lanAllowed(w, r) {
+			if w.Header().Get("Location") != "" {
+				return // lanAllowed redirected after taking the code
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(lockedPage))
 			return
 		}
 		if r.Method != http.MethodGet && r.Header.Get("X-Daybook") != "1" {
@@ -89,6 +98,7 @@ func newServer(port int) http.Handler {
 	historyRoutes(mux)
 	proposalRoutes(mux)
 	uploadRoutes(mux)
+	lanRoutes(mux, port)
 	page := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -524,11 +534,19 @@ func cmdServe(c *Ctx) (any, string, error) {
 		}
 		port = n
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	if cfg.Listen == "lan" {
+		ensureToken(&cfg)
+		addr = fmt.Sprintf(":%d", port)
+	}
+	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, "", fail("pick another with `daybook config set port <n>`, or it may already be running: `daybook doctor`",
 			"cannot listen on port %d: %v", port, err)
 	}
 	fmt.Fprintf(os.Stderr, "daybook is serving http://localhost:%d\n", port)
+	if cfg.Listen == "lan" {
+		fmt.Fprintf(os.Stderr, "and on the network: %s (with the access code; see Settings)\n", strings.Join(lanAddresses(port), ", "))
+	}
 	return nil, "", http.Serve(ln, newServer(port))
 }

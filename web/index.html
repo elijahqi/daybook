@@ -277,6 +277,9 @@
   .proj-paths { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
   .proj-paths div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .proj-paths code { overflow-wrap: anywhere; }
+  .lan-links { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+  .lan-links div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .lan-links code { overflow-wrap: anywhere; font-size: 12px; }
   .proj-fix { margin-left: auto; display: flex; gap: 6px; }
   ul.raw { margin: 4px 0 6px; padding-left: 18px; color: var(--dim); font-size: 13px; }
   ul.raw li { margin: 2px 0; overflow-wrap: anywhere; }
@@ -446,6 +449,20 @@ const EN = {
   '这一次把内容清空了。': 'The content was cleared here.',
   'AI = 自动生成；你 = 在网页上改的；助手 = 右下角对话；命令行 = 你或其他 AI 用命令改的': 'AI = generated; You = edited on this page; Assistant = the chat here; Command line = you or another AI using commands',
   '关闭': 'Close',
+  '局域网访问': 'Network access',
+  '只允许这台电脑': 'This computer only',
+  '也允许同一网络的其他设备': 'Also other devices on this network',
+  '在手机或另一台电脑上打开下面任一链接（同一个 Wi-Fi）。第一次打开会记住这台设备，之后直接访问地址就行。': 'On a phone or another computer on the same Wi-Fi, open one of these links. The first visit remembers the device; after that the plain address works.',
+  '复制': 'Copy',
+  '重置访问码': 'Reset access code',
+  '拿到链接的设备能看日报、用助手，也能批准助手提议的命令，等于这台电脑的主人。只在信任的网络里打开；怀疑链接外泄就点"重置访问码"，所有已记住的设备都会失效。': 'A device with the link can read your reports, use the assistant and approve commands it proposes, as if it were you on this computer. Turn this on only on networks you trust; if the link may have leaked, reset the code and every remembered device is locked out.',
+  '打开后，同一网络里的手机、平板或其他电脑可以用访问链接打开这个页面。': 'When on, phones, tablets and other computers on the same network can open this page with an access link.',
+  '这台设备是通过局域网打开的。开关和访问码只能在运行 Daybook 的电脑上管理。': 'This device reached Daybook over the network. Network access and its code are managed on the computer Daybook runs on.',
+  '正在重启网页服务…': 'Restarting the page service…',
+  '重启 daybook serve 后生效': 'Takes effect when daybook serve restarts',
+  '已复制': 'Copied',
+  '重置后，之前记住的设备都要重新用新链接打开。继续？': 'After a reset every remembered device must open the new link again. Continue?',
+  '访问码已重置': 'Access code reset',
   '添加图片或文件': 'Add images or files',
   '上传失败：': 'Upload failed: ',
   '文件还在上传': 'Still uploading',
@@ -1349,6 +1366,13 @@ $('#view').addEventListener('click', async e => {
       return;
     }
     case 'history': return openHistory(t.dataset.doc);
+    case 'lan-copy':
+      try { await navigator.clipboard.writeText(t.dataset.v); toast(L('已复制')); } catch (_) { prompt('', t.dataset.v); }
+      return;
+    case 'lan-renew':
+      if (!confirm(L('重置后，之前记住的设备都要重新用新链接打开。继续？'))) return;
+      try { await api('PUT', '/api/lan', { renew: true }); toast(L('访问码已重置')); openConfig(); } catch (err) { toast(L('失败：') + err.message); }
+      return;
     case 'project-reveal':
       try { await api('POST', `/api/project/${encodeURIComponent(state.project.name)}/reveal`, { path: t.dataset.path }); }
       catch (err) { toast(L('失败：') + err.message); }
@@ -1467,10 +1491,11 @@ async function openConfig() {
   if (!leaving()) return;
   state.page = 'config'; renderSide(); go('/settings');
   $('#nav-config').classList.add('on'); $('#nav-status').classList.remove('on');
-  const [c, ins, th] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/themes')]);
+  const [c, ins, th, lan] = await Promise.all([api('GET', '/api/config'), api('GET', '/api/instructions'), api('GET', '/api/themes'), api('GET', '/api/lan')]);
   const u = state.update || { available: false };
   const ui = (c.settings.find(k => k.key === 'ui_language') || {}).value || 'auto';
-  c.settings = c.settings.filter(k => k.key !== 'ui_language' && k.key !== 'appearance');
+  c.settings = c.settings.filter(k => k.key !== 'ui_language' && k.key !== 'appearance' && k.key !== 'listen');
+  const onThisMac = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   $('#view').innerHTML = `<header class="day"><h1>${L('设置')}</h1></header>
     <h2 class="sec">${L('版本')}</h2>
     <p>${L('当前版本 {0}', esc(state.version))} · ${u.error ? esc(L('无法检查更新：{0}', u.error)) : (u.available ? L('可更新到 {0}', esc(u.latest)) : L('已是最新版本'))}
@@ -1497,6 +1522,17 @@ async function openConfig() {
     <div class="themes">${th.themes.map(themeChip(th.active)).join('')}
       <button class="theme" data-act="theme-new" title="${L('跟 AI 助手描述你想要的样子')}"><span class="swatch plus">+</span><span class="tname">${L('新主题')}</span></button></div>
     <p class="help">${L('点一下就切换。想要别的配色或字体，点"新主题"，或直接跟右下角的 AI 助手说，比如"做一个薄荷绿的主题"。')}</p>
+    <h2 class="sec">${L('局域网访问')}</h2>
+    ${onThisMac ? `<select id="lan-listen">
+      <option value="local" ${lan.listen !== 'lan' ? 'selected' : ''}>${L('只允许这台电脑')}</option>
+      <option value="lan" ${lan.listen === 'lan' ? 'selected' : ''}>${L('也允许同一网络的其他设备')}</option>
+    </select>
+    ${lan.listen === 'lan' ? `<p class="help">${L('在手机或另一台电脑上打开下面任一链接（同一个 Wi-Fi）。第一次打开会记住这台设备，之后直接访问地址就行。')}</p>
+      <div class="lan-links">${lan.addresses.map(a => `<div><code>${esc(a)}</code><button class="btn small" data-act="lan-copy" data-v="${esc(a)}">${L('复制')}</button></div>`).join('')}</div>
+      <div class="bar"><button class="btn" data-act="lan-renew">${L('重置访问码')}</button></div>
+      <p class="help">${L('拿到链接的设备能看日报、用助手，也能批准助手提议的命令，等于这台电脑的主人。只在信任的网络里打开；怀疑链接外泄就点"重置访问码"，所有已记住的设备都会失效。')}</p>`
+    : `<p class="help">${L('打开后，同一网络里的手机、平板或其他电脑可以用访问链接打开这个页面。')}</p>`}`
+    : `<p class="help">${L('这台设备是通过局域网打开的。开关和访问码只能在运行 Daybook 的电脑上管理。')}</p>`}
     <h2 class="sec">${L('日报要求')}</h2>
     <p class="help">${L('用自己的话写你希望日报怎么写：固定模板、分组方式、哪些内容不要、语气等。会附加在内置规则之后，冲突时以这里为准。从下一篇日报开始生效；已有的日报点"重新生成"才会按新要求重写。')}</p>
     <textarea id="instructions" rows="7" style="font-family:inherit" placeholder="${L('例如：按 OKR 分组；不要写个人项目；最后加一节「明日计划」。')}">${esc(ins.instructions)}</textarea>
@@ -1509,6 +1545,15 @@ async function openConfig() {
       <td style="width:1%"><button class="btn" data-act="set">${L('保存')}</button></td></tr>`).join('')}</table>`;
 }
 $('#view').addEventListener('change', async e => {
+  if (e.target.id === 'lan-listen') {
+    try {
+      const r = await api('PUT', '/api/lan', { listen: e.target.value });
+      if (r.restarting) { toast(L('正在重启网页服务…')); await new Promise(ok => setTimeout(ok, 2500)); }
+      else if (r.needsRestart) toast(L('重启 daybook serve 后生效'));
+      openConfig();
+    } catch (err) { toast(L('失败：') + err.message); }
+    return;
+  }
   if (e.target.id === 'appearance') {
     try { await api('PUT', '/api/config', { key: 'appearance', value: e.target.value }); applyAppearance(e.target.value); openConfig(); }
     catch (err) { toast(L('失败：') + err.message); }
