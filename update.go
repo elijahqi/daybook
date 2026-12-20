@@ -333,6 +333,7 @@ func applyUpdate(cfg Config) (map[string]any, error) {
 			return nil, fail("", "%v", err)
 		}
 		finalBin = filepath.Join(in.Target, "Contents", "Resources", "daybook")
+		refreshAppIcon(in.Target)
 	} else {
 		// The Linux collectors travel with the tool; put them where
 		// `remote add` looks before replacing the binary itself.
@@ -369,4 +370,12 @@ func startUpdate() error {
 		cmd.Stdout, cmd.Stderr = logf, logf
 	}
 	return cmd.Start()
+}
+
+// refreshAppIcon makes Finder and Spotlight read the replaced app again;
+// otherwise they keep showing the old bundle's icon from their cache.
+func refreshAppIcon(app string) {
+	now := time.Now()
+	_ = os.Chtimes(app, now, now)
+	_, _ = runTool(20*time.Second, nil, "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-f", app)
 }

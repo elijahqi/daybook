@@ -101,6 +101,9 @@ else
       mv "$app" "$tmp/Daybook-old.app"
     fi
     mv "$tmp/Daybook.app" "$app"
+    # Make Finder and Spotlight show the new icon rather than a cached one.
+    touch "$app"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
     mkdir -p "$bin"
     ln -sf "$app/Contents/Resources/daybook" "$bin/daybook"
   fi
