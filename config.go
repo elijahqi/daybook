@@ -38,7 +38,7 @@ type Config struct {
 	ChatCmd       string   `json:"chat_cmd" help:"command behind the page's chat box: a Claude Code compatible command line that may read files and run only daybook and cadence. {model} and {effort} are replaced with the choices in the chat box; a command line without them hides those menus. none turns the chat off"`
 	ChatModel     string   `json:"chat_model" help:"model the chat box uses, picked in the chat box; put in place of {model} in chat_cmd"`
 	ChatEffort    string   `json:"chat_effort" help:"effort level the chat box uses, picked in the chat box; put in place of {effort} in chat_cmd"`
-	ChatModels    []string `json:"chat_models" help:"models offered in the chat box. Claude's aliases (haiku, sonnet, opus) always mean the newest model of that kind; a full model name works too"`
+	ChatModels    []string `json:"chat_models" help:"models offered in the chat box. Claude's aliases (haiku, sonnet, opus, fable) always mean the newest model of that kind; a full model name works too"`
 	ChatEfforts   []string `json:"chat_efforts" help:"effort levels offered in the chat box"`
 	Listen        string   `json:"listen" help:"local answers only this computer; lan also answers other devices on your network that opened the access link from Settings (use it on networks you trust)"`
 	AccessToken   string   `json:"access_token,omitempty"` // the access code for lan; never listed
@@ -132,7 +132,7 @@ func defaultConfig() Config {
 		Listen:        "local",
 		ChatModel:     "haiku",
 		ChatEffort:    "medium",
-		ChatModels:    []string{"haiku", "sonnet", "opus"},
+		ChatModels:    []string{"haiku", "sonnet", "opus", "fable"},
 		ChatEfforts:   []string{"low", "medium", "high", "xhigh", "max"},
 		Exclude:       defaultExclude(),
 		UpdateCheck:   "on",
@@ -164,6 +164,10 @@ func loadConfig() Config {
 		if cfg.ChatCmd == old {
 			cfg.ChatCmd = defaultChatCmd
 		}
+	}
+	// The model list before fable existed; nobody chose it, so it grows.
+	if strings.Join(cfg.ChatModels, " ") == "haiku sonnet opus" {
+		cfg.ChatModels = defaultConfig().ChatModels
 	}
 	return cfg
 }
