@@ -37,6 +37,13 @@
   nav.days button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   nav.days .wd { color: var(--dim); font-size: 12px; font-weight: 400; }
   nav.days .none { opacity: .45; }
+  nav.days button.grp { margin-top: 6px; padding: 6px 10px; font-size: 13px; font-weight: 600; color: var(--text); }
+  nav.days button.grp .car { display: inline-block; width: 14px; font-style: normal; color: var(--dim); transition: transform .15s; }
+  nav.days button.grp.open .car { transform: rotate(90deg); }
+  nav.days button.grp .q { color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  nav.days .g-m { padding-left: 14px; }
+  nav.days .wk { padding: 8px 10px 2px 10px; font-size: 11px; color: var(--dim); letter-spacing: .3px; }
+  nav.days .g-in { padding-left: 10px; }
   .side-foot { border-top: 1px solid var(--line); padding: 8px; display: grid; gap: 2px; }
   .side-foot button { border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; padding: 6px 10px; text-align: left; border-radius: 7px; cursor: pointer; }
   .side-foot button:hover, .side-foot button.on { background: var(--line); color: var(--text); }
@@ -223,6 +230,7 @@ const EN = {
   '不用这个来源：不再采集，也不再提示': 'Not using this source: stop collecting it and stop flagging it',
   '项目主页': 'Project page', '更新记录': 'Release notes',
  '打开项目页': 'Open the project page',
+ '{0} 天': '{0} days', '第 {0} 周': 'Week {0}',
   '反馈问题或建议': 'Report a bug or suggest a feature', '反馈问题或建议：': 'Report a bug or suggest a feature: ',
   '外观': 'Appearance', '浅色': 'Light', '深色': 'Dark', '新主题': 'New theme', '跟 AI 助手描述你想要的样子': 'Describe the look you want to the assistant',
   '帮我做一个新主题：': 'Make me a new theme: ', '删除主题「{0}」？': 'Delete the theme "{0}"?',
@@ -412,16 +420,60 @@ async function installUpdate() {
 }
 $('#update-banner').onclick = installUpdate;
 
+// ---- the list of days ----
+// Grouped so it stays short as reports pile up: the current year by month,
+// earlier years by year then month; inside a month, by ISO week. The current
+// month is open by default, the rest closed; opening a day opens its groups,
+// and what the user opens or closes is remembered.
+const isoWeek = ds => {
+  const t = new Date(Date.UTC(+ds.slice(0, 4), +ds.slice(5, 7) - 1, +ds.slice(8, 10)));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+};
+const quarterOf = ds => 'Q' + (Math.floor((+ds.slice(5, 7) - 1) / 3) + 1);
+const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monthName = ym => LANG === 'zh' ? `${+ym.slice(5, 7)} 月` : MONTHS_EN[+ym.slice(5, 7) - 1];
+let groupState = {};
+try { groupState = JSON.parse(localStorage.getItem('daybook-groups') || '{}') || {}; } catch (_) {}
+const groupOpen = (key, dflt) => key in groupState ? groupState[key] : dflt;
+
+const dayRow = d => `<button data-date="${d.date}" class="${d.date === state.date && !state.page ? 'on' : ''} ${d.report ? '' : 'none'}">
+  <span>${d.date.slice(5)}${d.date === state.today ? ' ' + L('今天') : ''}</span><span class="wd">${weekday(d.date)}</span></button>`;
+
+function dayList() {
+  // A narrow screen shows the days as one row; groups do not fit there.
+  if (matchMedia('(max-width: 720px)').matches) return state.days.map(dayRow).join('');
+  const thisYear = state.today.slice(0, 4), thisMonth = state.today.slice(0, 7);
+  const byKey = (list, f) => list.reduce((m, d) => { const k = f(d); (m[k] = m[k] || []).push(d); return m; }, {});
+  const header = (key, dflt, cls, label, count) => {
+    const open = groupOpen(key, dflt);
+    return [open, `<button class="grp ${cls} ${open ? 'open' : ''}" data-grp="${key}" data-dflt="${dflt ? 1 : 0}">
+      <span><i class="car">›</i>${label}</span><span class="wd">${L('{0} 天', count)}</span></button>`];
+  };
+  const month = (ym, days) => {
+    const [open, head] = header('m:' + ym, ym === thisMonth, 'g-month', `${monthName(ym)} <span class="q">${quarterOf(ym + '-01')}</span>`, days.length);
+    if (!open) return head;
+    const weeks = byKey(days, d => isoWeek(d.date));
+    const order = [...new Set(days.map(d => isoWeek(d.date)))];
+    return head + `<div class="g-m">` + order.map(w => `<div class="wk">${L('第 {0} 周', w)}</div>` + weeks[w].map(dayRow).join('')).join('') + `</div>`;
+  };
+  const years = byKey(state.days, d => d.date.slice(0, 4));
+  return Object.keys(years).sort().reverse().map(y => {
+    const months = byKey(years[y], d => d.date.slice(0, 7));
+    const body = Object.keys(months).sort().reverse().map(ym => month(ym, months[ym])).join('');
+    if (y === thisYear) return body;
+    const [open, head] = header('y:' + y, false, 'g-year', y, years[y].length);
+    return head + (open ? `<div class="g-in">${body}</div>` : '');
+  }).join('');
+}
+
 function renderSide() {
   $('#tab-days').classList.toggle('on', state.side === 'days');
   $('#tab-projects').classList.toggle('on', state.side === 'projects');
   $('#tab-summaries').classList.toggle('on', state.side === 'summaries');
   $('#goto-wrap').hidden = state.side !== 'days';
   if (state.side === 'days') {
-    $('#days').innerHTML = state.days.map(d =>
-      `<button data-date="${d.date}" class="${d.date === state.date && !state.page ? 'on' : ''} ${d.report ? '' : 'none'}">
-         <span>${d.date.slice(5)}${d.date === state.today ? ' ' + L('今天') : ''}</span><span class="wd">${weekday(d.date)}</span>
-       </button>`).join('');
+    $('#days').innerHTML = dayList();
   } else if (state.side === 'summaries') {
     const kind = { year: L('年度'), quarter: L('季度'), month: L('月度') };
     $('#days').innerHTML = state.periods.length ? state.periods.map(p =>
@@ -438,6 +490,11 @@ function renderSide() {
 $('#days').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
+  if (b.dataset.grp) {
+    groupState[b.dataset.grp] = !groupOpen(b.dataset.grp, b.dataset.dflt === '1');
+    localStorage.setItem('daybook-groups', JSON.stringify(groupState));
+    return renderSide();
+  }
   if (b.dataset.date) openDay(b.dataset.date);
   else if (b.dataset.project) openProject(b.dataset.project);
   else if (b.dataset.period) openSummary(b.dataset.period);
@@ -516,6 +573,9 @@ window.addEventListener('popstate', () => { if (leaving()) route(); });
 async function openDay(date) {
   if (!leaving()) return;
   Object.assign(state, { date, page: null, tab: 'report' });
+  // Opening a day opens the groups it is in; closing them again is up to the user.
+  groupState['m:' + date.slice(0, 7)] = true;
+  if (date.slice(0, 4) !== state.today.slice(0, 4)) groupState['y:' + date.slice(0, 4)] = true;
   go(date === state.today && location.pathname === '/' ? '/' : '/day/' + date);
   clearNav(); renderSide();
   state.day = await api('GET', '/api/day/' + date);
