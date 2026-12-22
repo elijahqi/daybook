@@ -30,11 +30,12 @@ type Prompt struct {
 	Text string    `json:"text"`
 }
 
-// Session is one Claude Code conversation, reduced to what the user typed.
+// Session is one coding-agent conversation, reduced to what the user typed.
 type Session struct {
 	ID      string   `json:"id"`
 	Project string   `json:"project"`
 	Cwd     string   `json:"cwd"`
+	Tool    string   `json:"tool,omitempty"`
 	Branch  string   `json:"branch,omitempty"`
 	Prompts []Prompt `json:"prompts"`
 	// Files the assistant created or changed, relative to Cwd where possible.

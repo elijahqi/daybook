@@ -1,7 +1,7 @@
 # Daybook
 
 A work journal that writes itself. It collects what you did on every machine —
-Claude Code sessions, git commits, Lark calendar, tasks finished in Cadence —
+Claude Code and Codex sessions, git commits, Lark calendar, tasks finished in Cadence —
 and writes one Markdown report per day. To-dos you dictate go to Cadence.
 
 One Go binary, no dependencies. A Mac is the **hub**: it collects, writes the
