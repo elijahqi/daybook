@@ -87,6 +87,112 @@ func TestReadSessionKeepsOnlyTypedPrompts(t *testing.T) {
 	}
 }
 
+func TestCollectCodexKeepsTypedUserTurns(t *testing.T) {
+	cfg := sandbox(t)
+	home := t.TempDir()
+	cfg.CodexHomes = []string{home}
+	from := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 1)
+	dir := filepath.Join(home, "sessions", "2026", "12", "19")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, lines ...string) {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := from.Add(12 * time.Hour)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("rollout-2026-12-19T09-00-00-live.jsonl",
+		`{"timestamp":"2026-12-19T09:00:00.000Z","type":"session_meta","payload":{"id":"thread-live","cwd":"/work/proj","source":"cli","thread_source":"user"}}`,
+		`{"timestamp":"2026-12-19T09:01:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\ncwd: /work/proj\n</environment_context>"}]}}`,
+		`{"timestamp":"2026-12-19T09:02:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions\nfollow the rules"}]}}`,
+		`{"timestamp":"2026-12-19T10:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the"},{"type":"input_text","text":"nightly job"}]}}`,
+		`{"timestamp":"2026-12-19T10:05:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<codex_internal_context source=\"goal\">\ninternal instructions\n</codex_internal_context>"}]}}`,
+		`{"timestamp":"2026-12-19T10:10:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<pasted_content id=\"p1\">pasted line</pasted_content>\nand a question"}]}}`,
+		`{"timestamp":"2026-12-20T10:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"outside the window"}]}}`,
+	)
+	write("rollout-2026-12-19T09-10-00-exec.jsonl",
+		`{"timestamp":"2026-12-19T09:10:00.000Z","type":"session_meta","payload":{"id":"thread-exec","cwd":"/work/proj","source":"exec","thread_source":"user"}}`,
+		`{"timestamp":"2026-12-19T09:11:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"run the batch"}]}}`,
+	)
+	write("rollout-2026-12-19T09-20-00-subagent.jsonl",
+		`{"timestamp":"2026-12-19T09:20:00.000Z","type":"session_meta","payload":{"id":"thread-subagent","cwd":"/work/proj","source":{"subagent":{"thread_id":"thread-live"}}}}`,
+		`{"timestamp":"2026-12-19T09:21:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"subagent prompt"}]}}`,
+	)
+	write("rollout-2026-12-19T09-30-00-review.jsonl",
+		`{"timestamp":"2026-12-19T09:30:00.000Z","type":"session_meta","payload":{"id":"thread-review","cwd":"/work/proj","source":"cli","thread_source":"guardian_review"}}`,
+		`{"timestamp":"2026-12-19T09:31:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"review prompt"}]}}`,
+	)
+
+	got, status := collectCodex(cfg, from, to)
+	if status.State != "ok" || status.Count != 1 || len(got) != 1 {
+		t.Fatalf("collectCodex = %d sessions, status %+v", len(got), status)
+	}
+	s := got[0]
+	if s.ID != "thread-live" || s.Tool != "codex" || s.Cwd != "/work/proj" {
+		t.Errorf("session = id %q tool %q cwd %q", s.ID, s.Tool, s.Cwd)
+	}
+	if len(s.Prompts) != 2 || s.Prompts[0].Text != "fix the nightly job" || s.Prompts[1].Text != "pasted line and a question" {
+		t.Fatalf("prompts = %+v, want two typed prompts", s.Prompts)
+	}
+	if status.Detail != "3 non-interactive or agent-started threads left out" {
+		t.Errorf("detail = %q", status.Detail)
+	}
+}
+
+func TestUnwrapCodexTurn(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.Authors = []string{"ada@example.com"}
+	me := whoAmI(cfg)
+	cases := []struct{ name, in, want string }{
+		{
+			"from user",
+			`<routing>team</routing>
+<user_message>
+please check the nightly job
+</user_message>
+<sender type="user" open_id="ou_x" name="A. User" email="ada@example.com" />`,
+			"please check the nightly job",
+		},
+		{
+			"from somebody else",
+			`<user_message>their work</user_message><sender name="Bob" email="bob@example.com" />`,
+			"",
+		},
+		{
+			"escaped text",
+			`<user_message>  check &amp; ship &lt;now&gt;  </user_message><sender name="A. User" email="ada@example.com" />`,
+			"check & ship <now>",
+		},
+	}
+	for _, tc := range cases {
+		if got := unwrapCodexTurn(tc.in, me); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRenderMaterialNamesCodex(t *testing.T) {
+	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.Local)
+	text := renderMaterial("2026-12-19", []Bundle{{Host: "mac", Sessions: []Session{
+		{ID: "claude", Project: "proj-a", Branch: "x", Prompts: []Prompt{{Time: at, Text: "one"}}},
+		{ID: "codex", Project: "proj-b", Branch: "x", Tool: "codex", Prompts: []Prompt{{Time: at.Add(time.Hour), Text: "two"}}},
+	}}}, "mac", 0, 0)
+	for _, want := range []string{
+		"\n### proj-a (10:00-10:00, branch x)\n",
+		"\n### proj-b (11:00-11:00, branch x, codex)\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("material missing %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestLarkEventsToleratesEnvelopes(t *testing.T) {
 	doc := `{"ok":true,"data":{"items":[
 		{"summary":"Standup","start_time":{"timestamp":"1797700000"},"end_time":{"timestamp":"1797701800"}},

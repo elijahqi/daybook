@@ -184,6 +184,9 @@ func renderMaterial(date string, records []Bundle, self string, promptChars, max
 			if s.Branch != "" && s.Branch != "HEAD" {
 				branch = ", branch " + s.Branch
 			}
+			if s.Tool != "" {
+				branch += ", " + s.Tool
+			}
 			fmt.Fprintf(&b, "\n### %s%s (%s-%s%s)\n", s.Project, hostTag(r.Host),
 				clock(s.Prompts[0].Time), clock(s.Prompts[len(s.Prompts)-1].Time), branch)
 			prompts := s.Prompts
