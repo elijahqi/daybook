@@ -50,6 +50,9 @@ func itemIDs(records []Bundle) []string {
 				ids = append(ids, fmt.Sprintf("p:%s:%d", s.ID, p.Time.UnixMilli()))
 			}
 		}
+		for _, x := range b.Extras {
+			ids = append(ids, "x:"+x.ID)
+		}
 		for _, c := range b.Commits {
 			ids = append(ids, "c:"+c.Hash)
 		}
@@ -82,6 +85,11 @@ func onlyNew(records []Bundle, seen map[string]bool) []Bundle {
 			}
 			if len(ns.Prompts) > 0 {
 				nb.Sessions = append(nb.Sessions, ns)
+			}
+		}
+		for _, x := range b.Extras {
+			if !seen["x:"+x.ID] {
+				nb.Extras = append(nb.Extras, x)
 			}
 		}
 		for _, c := range b.Commits {
@@ -119,6 +127,9 @@ func cut(s string, n int) string {
 	}
 	return s
 }
+
+// maxExtras bounds how many items of one kind one day sends to the model.
+const maxExtras = 40
 
 // renderMaterial lays a day's records out as text. promptChars and
 // maxPrompts shrink it when a day is too large to send whole.
@@ -206,6 +217,36 @@ func renderMaterial(date string, records []Bundle, self string, promptChars, max
 					more = fmt.Sprintf(", and %d more", n-len(shown))
 				}
 				fmt.Fprintf(&b, "  Files the assistant created or changed here: %s%s\n", strings.Join(shown, ", "), more)
+			}
+		}
+	}
+	var kinds []string
+	for _, r := range records {
+		for _, x := range r.Extras {
+			if !contains(kinds, x.Kind) {
+				kinds = append(kinds, x.Kind)
+			}
+		}
+	}
+	for _, k := range kinds {
+		section(k + " (from a source command)")
+		for _, r := range records {
+			var items []Extra
+			for _, x := range r.Extras {
+				if x.Kind == k {
+					items = append(items, x)
+				}
+			}
+			skipped := 0
+			if len(items) > maxExtras {
+				skipped = len(items) - maxExtras
+				items = items[:maxExtras]
+			}
+			for _, x := range items {
+				fmt.Fprintf(&b, "- %s%s\n", x.Text, hostTag(r.Host))
+			}
+			if skipped > 0 {
+				fmt.Fprintf(&b, "- (%d more left out)\n", skipped)
 			}
 		}
 	}

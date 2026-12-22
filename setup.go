@@ -311,6 +311,12 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 		add("claude sessions", "off", "nothing at "+projects, "daybook config set claude_dir <path>   # only if Claude Code keeps its data elsewhere")
 	}
 
+	if len(cfg.SourceCmds) == 0 {
+		add("source commands", "off", "none configured", `daybook config add source_cmds "<command>"`)
+	} else {
+		add("source commands", "ok", fmt.Sprintf("%d configured", len(cfg.SourceCmds)), "")
+	}
+
 	if _, err := exec.LookPath("git"); err != nil {
 		add("git", "off", "git is not installed; commits are left out", "")
 	} else {
