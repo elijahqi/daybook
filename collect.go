@@ -285,6 +285,22 @@ func prepareSession(cfg Config, s Session) (Session, bool) {
 	return s, true
 }
 
+// prepareRun applies the filters and project assignment for non-interactive
+// runs. Scratch folders stay in: delegated runs often work there.
+func prepareRun(cfg Config, r Run, cwd string) (Run, bool) {
+	if underAny(cwd, cfg.Exclude) {
+		return r, false
+	}
+	if repo := repoOf(cwd); repo.Root != "" {
+		name, keep := cfg.projectName(repo.Project)
+		if !keep {
+			return r, false
+		}
+		r.Project = name
+	}
+	return r, true
+}
+
 func collectClaude(cfg Config, from, to time.Time) ([]Session, SourceStatus) {
 	if cfg.disabled("claude") {
 		return nil, SourceStatus{State: "skipped", Detail: "disabled in config"}
@@ -322,13 +338,20 @@ var (
 	codexUserMarks = [][]byte{[]byte(`"role":"user"`), []byte(`"role": "user"`)}
 )
 
+type codexRead struct {
+	session Session
+	run     Run
+	exec    bool
+	leftOut bool
+}
+
 // readCodexSession extracts the user's prompts inside [from, to) from one
-// Codex thread. The bool reports a non-interactive or agent-started thread.
-func readCodexSession(path string, from, to time.Time, limit int) (Session, bool) {
-	s := Session{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Tool: "codex"}
+// Codex thread, or the first surviving task from an exec run.
+func readCodexSession(path string, from, to time.Time, limit int) codexRead {
+	out := codexRead{session: Session{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), Tool: "codex"}}
 	f, err := os.Open(path)
 	if err != nil {
-		return s, false
+		return out
 	}
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 256*1024)
@@ -355,16 +378,25 @@ func readCodexSession(path string, from, to time.Time, limit int) (Session, bool
 				switch rec.Type {
 				case "session_meta":
 					src, isString := rec.Payload.Source.(string)
-					if !isString || src == "exec" || (rec.Payload.ThreadSource != "" && rec.Payload.ThreadSource != "user") {
-						return s, true
+					if !isString || (rec.Payload.ThreadSource != "" && rec.Payload.ThreadSource != "user") {
+						out.leftOut = true
+						return out
 					}
-					s.ID, s.Cwd = rec.Payload.ID, rec.Payload.Cwd
+					out.session.ID, out.session.Cwd = rec.Payload.ID, rec.Payload.Cwd
+					if src == "exec" {
+						t, terr := time.Parse(time.RFC3339Nano, rec.Timestamp)
+						if terr != nil || t.Before(from) || !t.Before(to) {
+							return out
+						}
+						out.exec = true
+						out.run = Run{ID: rec.Payload.ID, Time: t, Tool: "codex"}
+					}
 				case "response_item":
 					if rec.Payload.Type != "message" || rec.Payload.Role != "user" {
 						break
 					}
 					t, terr := time.Parse(time.RFC3339Nano, rec.Timestamp)
-					if terr != nil || t.Before(from) || !t.Before(to) {
+					if !out.exec && (terr != nil || t.Before(from) || !t.Before(to)) {
 						break
 					}
 					var parts []string
@@ -377,9 +409,15 @@ func readCodexSession(path string, from, to time.Time, limit int) (Session, bool
 					if text == "" || strings.HasPrefix(text, "# AGENTS.md instructions") || codexTagRe.MatchString(text) {
 						break
 					}
-					if text := cleanPrompt(text, limit); text != "" {
-						s.Prompts = append(s.Prompts, Prompt{Time: t, Text: text})
+					text = cleanPrompt(text, limit)
+					if text == "" {
+						break
 					}
+					if out.exec {
+						out.run.Title = text
+						return out
+					}
+					out.session.Prompts = append(out.session.Prompts, Prompt{Time: t, Text: text})
 				}
 			}
 		}
@@ -387,18 +425,19 @@ func readCodexSession(path string, from, to time.Time, limit int) (Session, bool
 			break
 		}
 	}
-	return s, false
+	return out
 }
 
-func collectCodex(cfg Config, from, to time.Time) ([]Session, SourceStatus) {
+func collectCodex(cfg Config, from, to time.Time) ([]Session, []Run, SourceStatus) {
 	if cfg.disabled("codex") {
-		return nil, SourceStatus{State: "skipped", Detail: "disabled in config"}
+		return nil, nil, SourceStatus{State: "skipped", Detail: "disabled in config"}
 	}
 	var roots []string
 	for _, home := range codexHomes(cfg) {
 		roots = append(roots, filepath.Join(home, "sessions"))
 	}
 	var out []Session
+	var runs []Run
 	leftOut := 0
 	found := false
 	for _, root := range roots {
@@ -413,12 +452,23 @@ func collectCodex(cfg Config, from, to time.Time) ([]Session, SourceStatus) {
 			if err != nil || st.ModTime().Before(from) {
 				continue
 			}
-			s, skipped := readCodexSession(f, from, to, cfg.PromptChars)
-			if skipped {
+			got := readCodexSession(f, from, to, cfg.PromptChars)
+			if got.leftOut {
 				leftOut++
 				continue
 			}
-			s, keep := prepareSession(cfg, s)
+			if got.exec {
+				if got.run.Title == "" {
+					continue
+				}
+				run, keep := prepareRun(cfg, got.run, got.session.Cwd)
+				if !keep {
+					continue
+				}
+				runs = append(runs, run)
+				continue
+			}
+			s, keep := prepareSession(cfg, got.session)
 			if !keep {
 				continue
 			}
@@ -426,14 +476,15 @@ func collectCodex(cfg Config, from, to time.Time) ([]Session, SourceStatus) {
 		}
 	}
 	if !found {
-		return nil, SourceStatus{State: "skipped", Detail: "no Codex sessions at " + strings.Join(roots, ", ")}
+		return nil, nil, SourceStatus{State: "skipped", Detail: "no Codex sessions at " + strings.Join(roots, ", ")}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Prompts[0].Time.Before(out[j].Prompts[0].Time) })
+	sort.Slice(runs, func(i, j int) bool { return runs[i].Time.Before(runs[j].Time) })
 	status := SourceStatus{State: "ok", Count: len(out)}
 	if leftOut > 0 {
-		status.Detail = fmt.Sprintf("%d non-interactive or agent-started threads left out", leftOut)
+		status.Detail = fmt.Sprintf("%d agent-started threads left out", leftOut)
 	}
-	return out, status
+	return out, runs, status
 }
 
 // ---- git ----
@@ -833,9 +884,10 @@ func gatherLocal(cfg Config, from, to time.Time) Bundle {
 	var st SourceStatus
 	b.Sessions, st = collectClaude(cfg, from, to)
 	b.Sources["claude"] = st
-	codex, st := collectCodex(cfg, from, to)
+	codex, runs, st := collectCodex(cfg, from, to)
 	b.Sources["codex"] = st
 	b.Sessions = append(b.Sessions, codex...)
+	b.Runs = runs
 	sort.Slice(b.Sessions, func(i, j int) bool { return b.Sessions[i].Prompts[0].Time.Before(b.Sessions[j].Prompts[0].Time) })
 	var dirs []string
 	for _, s := range b.Sessions {
