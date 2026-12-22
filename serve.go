@@ -95,6 +95,7 @@ func newServer(port int) http.Handler {
 	themeRoutes(mux)
 	issueRoutes(mux)
 	effortRoutes(mux)
+	homeRoutes(mux)
 	historyRoutes(mux)
 	proposalRoutes(mux)
 	uploadRoutes(mux)

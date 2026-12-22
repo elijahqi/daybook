@@ -24,10 +24,10 @@ type ProjectActivity struct {
 	Commits  int       `json:"commits"`
 }
 
-// todayActivity reads this machine live and adds what was last pulled from
-// remotes. It skips the calendar and Cadence, which are slow and not needed.
-func todayActivity(cfg Config) []ProjectActivity {
-	date := time.Now().Format(dateFmt)
+// liveRecords is a day's records with this machine's sessions and commits
+// read now, and what was last collected of the rest: the remotes, and the
+// calendar, which is slow to ask.
+func liveRecords(cfg Config, date string) []Bundle {
 	from, to, _ := dayWindow(date)
 	local := Bundle{Host: cfg.Host}
 	local.Sessions, _ = collectClaude(cfg, from, to)
@@ -41,8 +41,15 @@ func todayActivity(cfg Config) []ProjectActivity {
 	for _, r := range readRecords(date, cfg.Host) {
 		if r.Host != cfg.Host {
 			bundles = append(bundles, r)
+		} else {
+			bundles[0].Events = r.Events
 		}
 	}
+	return bundles
+}
+
+func todayActivity(cfg Config) []ProjectActivity {
+	bundles := liveRecords(cfg, time.Now().Format(dateFmt))
 	byKey := map[string]*ProjectActivity{}
 	var order []string
 	touch := func(project, host string, t time.Time) *ProjectActivity {

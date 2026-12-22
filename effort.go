@@ -87,6 +87,10 @@ func noteMinutes(text string) int {
 }
 
 func dayEffort(cfg Config, date string) DayEffort {
+	return effortOf(cfg, readRecords(date, cfg.Host), dayNotes(cfg, date))
+}
+
+func effortOf(cfg Config, records []Bundle, dayNoted []DayNote) DayEffort {
 	out := DayEffort{Projects: []ProjectEffort{}}
 	type acc struct {
 		e     ProjectEffort
@@ -107,7 +111,7 @@ func dayEffort(cfg Config, date string) DayEffort {
 	}
 	meetings := ProjectEffort{Project: "meetings", Kind: "meetings"}
 	seenEvent := map[string]bool{}
-	for _, r := range readRecords(date, cfg.Host) {
+	for _, r := range records {
 		for _, s := range r.Sessions {
 			name, ok := cfg.effortName(s, r.Host)
 			if !ok {
@@ -147,7 +151,7 @@ func dayEffort(cfg Config, date string) DayEffort {
 		out.Projects = append(out.Projects, meetings)
 	}
 	notes := ProjectEffort{Project: "notes", Kind: "notes"}
-	for _, n := range dayNotes(cfg, date) {
+	for _, n := range dayNoted {
 		if m := noteMinutes(n.Text); m > 0 {
 			notes.Items++
 			notes.Minutes += m

@@ -94,6 +94,11 @@ daybook build --from 2026-12-14 --to 2026-12-16        # any past days
 A report you edited — on the page or with `daybook edit` — is never rewritten.
 Material that arrives later is appended to it.
 
+The page opens on a home view: anything that needs attention (a failed or
+missed run, a machine that stopped syncing, a finished month without a review),
+what the last report left open, today so far, this week against the same days
+last week, and the latest reports. It calls no model.
+
 ## Chat on the page
 
 The page has an assistant you can tell what you want — "add Wednesday's design

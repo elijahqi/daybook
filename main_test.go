@@ -1236,3 +1236,92 @@ func TestPeriodsListMonthsUnderTheirQuarter(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 }
+
+func TestHomeAttention(t *testing.T) {
+	cfg := sandbox(t)
+	at := func(s string) time.Time {
+		v, _ := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		return v
+	}
+	kinds := func(now time.Time) string {
+		var out []string
+		for _, a := range attention(cfg, now) {
+			out = append(out, strings.TrimSuffix(a.Kind+":"+a.Name, ":"))
+		}
+		return strings.Join(out, " ")
+	}
+	now := at("2026-12-21 09:00")
+	if got := kinds(now); got != "" {
+		t.Fatalf("a fresh installation has nothing to attend to: %s", got)
+	}
+	dir, _ := launchDir()
+	_ = writeFile(filepath.Join(dir, labelRun+".plist"), []byte("x"))
+	cfg.Remotes = []Remote{{Name: "up"}, {Name: "nap"}, {Name: "gone"}}
+	st := loadState()
+	st.CaughtUp = at("2026-12-19 18:30")
+	st.Remotes["up"] = RemoteStatus{LastOK: at("2026-12-01 18:30")} // no error: just not asked
+	st.Remotes["nap"] = RemoteStatus{LastOK: at("2026-12-20 18:30"), LastError: "timeout"}
+	st.Remotes["gone"] = RemoteStatus{LastOK: at("2026-12-15 18:30"), LastError: "timeout"}
+	_ = writeJSON(statePath(), st)
+	if got := kinds(now); got != "overdue remote:gone" {
+		t.Errorf("missed run and a remote gone for days: %s", got)
+	}
+	if got := kinds(at("2026-12-19 18:40")); strings.Contains(got, "overdue") {
+		t.Errorf("a completed run is not overdue: %s", got)
+	}
+	st.LastBuildError = "no login"
+	_ = writeJSON(statePath(), st)
+	if got := kinds(now); got != "build remote:gone" {
+		t.Errorf("a failure is reported as that, once: %s", got)
+	}
+
+	// Reviews are offered for two weeks after a period with reports ended.
+	cfg.Remotes = nil
+	_ = os.Remove(statePath())
+	_ = writeFile(reportPath("2026-12-30"), []byte("# x\n"))
+	if got := kinds(at("2027-01-03 09:00")); got != "review:2026-12 review:2026-Q4 review:2026" {
+		t.Errorf("after the year: %s", got)
+	}
+	_ = writeFile(summaryPath("2026-12"), []byte("# x\n"))
+	if got := kinds(at("2027-01-03 09:00")); got != "review:2026-Q4 review:2026" {
+		t.Errorf("with the month written: %s", got)
+	}
+	if got := kinds(at("2027-01-20 09:00")); got != "" {
+		t.Errorf("it stops asking: %s", got)
+	}
+}
+
+func TestNextDue(t *testing.T) {
+	now := time.Date(2026, 12, 31, 19, 0, 0, 0, time.Local)
+	if got := nextDue([]string{"18:30", "22:30"}, now).Format("01-02 15:04"); got != "12-31 22:30" {
+		t.Error(got)
+	}
+	if got := nextDue([]string{"18:30"}, now).Format("2006-01-02 15:04"); got != "2027-01-01 18:30" {
+		t.Error(got)
+	}
+}
+
+func TestWeekComparesTheSameDays(t *testing.T) {
+	cfg := sandbox(t)
+	put := func(date string, prompts int) {
+		from, _, _ := dayWindow(date)
+		s := Session{ID: date, Project: "p", Cwd: "/x/p", Repo: "/x/p"}
+		for i := 0; i < prompts; i++ {
+			s.Prompts = append(s.Prompts, Prompt{Time: from.Add(10*time.Hour + time.Duration(i)*10*time.Minute), Text: "x"})
+		}
+		_ = writeRecord(Bundle{Host: "mac", Date: date, Sessions: []Session{s}})
+	}
+	put("2026-12-20", 7) // Sunday: neither week's days
+	put("2026-12-21", 3) // Monday: 30 minutes
+	put("2026-12-14", 2) // last Monday: 20
+	put("2026-12-15", 1) // last Tuesday: 10
+	put("2026-12-16", 7) // last Wednesday: later in the week than today
+	today := DayEffort{Minutes: 40, Projects: []ProjectEffort{{Project: "p", Kind: "work", Minutes: 25}, {Project: "meetings", Kind: "meetings", Minutes: 15}}}
+	w := weekOf(cfg, time.Date(2026, 12, 22, 15, 0, 0, 0, time.Local), today)
+	if w.From != "2026-12-21" || w.Minutes != 70 || w.Last != 30 || w.Meetings != 15 {
+		t.Errorf("week: %+v", w)
+	}
+	if len(w.Projects) != 1 || w.Projects[0] != (WeekProject{"p", 55, 30}) {
+		t.Errorf("projects: %+v", w.Projects)
+	}
+}
