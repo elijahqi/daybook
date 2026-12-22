@@ -54,6 +54,9 @@ func itemIDs(records []Bundle) []string {
 		for _, r := range b.Runs {
 			ids = append(ids, "r:"+r.ID)
 		}
+		for _, x := range b.Extras {
+			ids = append(ids, "x:"+x.ID)
+		}
 		for _, m := range b.Memos {
 			ids = append(ids, fmt.Sprintf("m:%s@%d", m.Path, m.Time.Unix()))
 		}
@@ -94,6 +97,11 @@ func onlyNew(records []Bundle, seen map[string]bool) []Bundle {
 		for _, r := range b.Runs {
 			if !seen["r:"+r.ID] {
 				nb.Runs = append(nb.Runs, r)
+			}
+		}
+		for _, x := range b.Extras {
+			if !seen["x:"+x.ID] {
+				nb.Extras = append(nb.Extras, x)
 			}
 		}
 		for _, m := range b.Memos {
@@ -142,6 +150,9 @@ const maxMemos = 60
 
 // maxRuns bounds how many run groups one day sends to the model.
 const maxRuns = 40
+
+// maxExtras bounds how many items of one kind one day sends to the model.
+const maxExtras = 40
 
 // runDigitsRe collapses digit runs so batch runs that differ only in a shard
 // number or a path tail share a key.
@@ -327,6 +338,36 @@ func renderMaterial(date string, records []Bundle, self string, promptChars, max
 		}
 		if skipped > 0 {
 			fmt.Fprintf(&b, "- (%d more memory files left out)\n", skipped)
+		}
+	}
+	var kinds []string
+	for _, r := range records {
+		for _, x := range r.Extras {
+			if !contains(kinds, x.Kind) {
+				kinds = append(kinds, x.Kind)
+			}
+		}
+	}
+	for _, k := range kinds {
+		section(k + " (from a source command)")
+		for _, r := range records {
+			var items []Extra
+			for _, x := range r.Extras {
+				if x.Kind == k {
+					items = append(items, x)
+				}
+			}
+			skipped := 0
+			if len(items) > maxExtras {
+				skipped = len(items) - maxExtras
+				items = items[:maxExtras]
+			}
+			for _, x := range items {
+				fmt.Fprintf(&b, "- %s%s\n", x.Text, hostTag(r.Host))
+			}
+			if skipped > 0 {
+				fmt.Fprintf(&b, "- (%d more left out)\n", skipped)
+			}
 		}
 	}
 	first = true

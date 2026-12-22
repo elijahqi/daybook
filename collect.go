@@ -27,9 +27,16 @@ import (
 
 // runTool runs an external command with a timeout and returns its stdout.
 func runTool(timeout time.Duration, stdin []byte, name string, args ...string) ([]byte, error) {
+	return runToolIn(timeout, stdin, "", nil, name, args...)
+}
+
+// runToolIn is runTool for a command that needs a working directory and an
+// environment of its own: a source command.
+func runToolIn(timeout time.Duration, stdin []byte, dir string, env []string, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.Env = dir, env
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -653,6 +660,66 @@ func collectMemory(cfg Config, from, to time.Time) ([]Memo, SourceStatus) {
 	return out, SourceStatus{State: "ok", Count: len(out)}
 }
 
+// ---- source commands ----
+
+// collectExtras runs the user's source commands and keeps the items they print
+// inside [from, to). A command that fails or times out still delivers what it
+// printed before that.
+func collectExtras(cfg Config, from, to time.Time) ([]Extra, SourceStatus) {
+	if len(cfg.SourceCmds) == 0 {
+		return nil, SourceStatus{State: "skipped", Detail: "no source commands configured"}
+	}
+	env := append(modelEnv(cfg),
+		"DAYBOOK_FROM="+from.Format(time.RFC3339),
+		"DAYBOOK_TO="+to.Format(time.RFC3339))
+	var out []Extra
+	failed := ""
+	for _, line := range cfg.SourceCmds {
+		raw, err := runToolIn(5*time.Minute, nil, homeDir(), env, "sh", "-c", line)
+		if err != nil && failed == "" {
+			failed = cmdName(line) + ": " + err.Error()
+		}
+		for _, text := range strings.Split(string(raw), "\n") {
+			var rec struct {
+				ID   string `json:"id"`
+				T    string `json:"t"`
+				Kind string `json:"kind"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal([]byte(text), &rec) != nil || rec.ID == "" || rec.T == "" || rec.Kind == "" || rec.Text == "" {
+				continue
+			}
+			t, err := time.Parse(time.RFC3339, rec.T)
+			if err != nil {
+				t, err = time.ParseInLocation(dateFmt, rec.T, time.Local)
+			}
+			if err != nil || t.Before(from) || !t.Before(to) {
+				continue
+			}
+			out = append(out, Extra{ID: rec.ID, Time: t, Kind: rec.Kind, Text: cut(rec.Text, 300)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Time.Equal(out[j].Time) {
+			return out[i].Time.Before(out[j].Time)
+		}
+		return out[i].ID < out[j].ID
+	})
+	st := SourceStatus{State: "ok", Count: len(out)}
+	if failed != "" {
+		st.State, st.Detail = "error", failed
+	}
+	return out, st
+}
+
+// cmdName names a source command in a status line: its first word, base name only.
+func cmdName(line string) string {
+	if f := strings.Fields(line); len(f) > 0 {
+		return filepath.Base(f[0])
+	}
+	return line
+}
+
 // ---- git ----
 
 type repoInfo struct {
@@ -1057,6 +1124,8 @@ func gatherLocal(cfg Config, from, to time.Time) Bundle {
 	sort.Slice(b.Sessions, func(i, j int) bool { return b.Sessions[i].Prompts[0].Time.Before(b.Sessions[j].Prompts[0].Time) })
 	b.Memos, st = collectMemory(cfg, from, to)
 	b.Sources["memory"] = st
+	b.Extras, st = collectExtras(cfg, from, to)
+	b.Sources["extra"] = st
 	var dirs []string
 	for _, s := range b.Sessions {
 		dirs = append(dirs, sessionDir(s))
