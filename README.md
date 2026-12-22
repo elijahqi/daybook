@@ -79,6 +79,11 @@ Nothing is required: the report is written every day at 18:30, and each run
 also fills in days that were missed and material that arrived late.
 
 ```sh
+daybook config set report_times 18:30,22:30  # a first draft, and a late update
+daybook config set run_on_login on           # catch up at login if a time was missed
+```
+
+```sh
 daybook todo "Review the migration PR tomorrow 10am"   # into Cadence
 daybook note "Design review, agreed to drop the v1 API" # material for the report
 daybook show yesterday
@@ -106,8 +111,8 @@ with a `hint` naming the fix. `daybook schema` prints the whole command surface.
 
 ## What is sent to a model
 
-Collection calls no model. Once a day, for a day that has new material, one
-prompt goes to `claude -p --model haiku` (your existing Claude Code login; no
+Collection calls no model. On each scheduled run, for a day that has new
+material, one prompt goes to `claude -p --model haiku` (your existing Claude Code login; no
 API key). It contains only: the prompts *you* typed, cut to 300 characters;
 commit subjects; calendar titles and times; finished task titles; your notes.
 Never assistant replies, tool output or file contents.

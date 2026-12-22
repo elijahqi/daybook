@@ -173,6 +173,9 @@ type State struct {
 	ImportedTodos map[string]time.Time    `json:"importedTodos"`
 	Remotes       map[string]RemoteStatus `json:"remotes"`
 	LastRun       time.Time               `json:"lastRun"`
+	// CaughtUp is when the last `daybook run` that finished without a failure
+	// started: every report time up to then is taken care of.
+	CaughtUp time.Time `json:"caughtUp"`
 	// LastBuildError is the most recent failure to write a report, kept so
 	// doctor can show a problem that happened during an unattended run.
 	LastBuildError string     `json:"lastBuildError,omitempty"`

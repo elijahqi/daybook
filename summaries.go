@@ -101,7 +101,8 @@ type PeriodInfo struct {
 }
 
 // listPeriods returns every year, quarter and month that has daily reports
-// or a summary already, newest first.
+// or a summary already, newest first: a year, then each of its quarters
+// followed by that quarter's months, which is how the page indents them.
 func listPeriods() []PeriodInfo {
 	names := map[string]bool{}
 	for _, d := range listDays() {
@@ -115,7 +116,14 @@ func listPeriods() []PeriodInfo {
 	}
 	files, _ := filepath.Glob(filepath.Join(homeDir(), "summaries", "*.md"))
 	for _, f := range files {
-		names[strings.TrimSuffix(filepath.Base(f), ".md")] = true
+		name := strings.TrimSuffix(filepath.Base(f), ".md")
+		names[name] = true
+		// A month always has its quarter above it, or it would seem to
+		// belong to the one before.
+		if p, err := parsePeriod(name); err == nil && p.Kind == "month" {
+			t, _ := time.ParseInLocation(dateFmt, p.From, time.Local)
+			names[quarterOf(t).Name] = true
+		}
 	}
 	out := []PeriodInfo{}
 	for n := range names {
@@ -125,15 +133,13 @@ func listPeriods() []PeriodInfo {
 		}
 		out = append(out, PeriodInfo{Period: p, Reports: len(p.reportDays()), Exists: fileExists(summaryPath(p.Name))})
 	}
-	rank := map[string]int{"year": 0, "quarter": 1, "month": 2}
+	// Newest end first puts a year before its quarters and a quarter before
+	// its months, except where they end on the same day: the longer one leads.
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].From[:4] != out[j].From[:4] {
-			return out[i].From > out[j].From
+		if out[i].To != out[j].To {
+			return out[i].To > out[j].To
 		}
-		if rank[out[i].Kind] != rank[out[j].Kind] {
-			return rank[out[i].Kind] < rank[out[j].Kind]
-		}
-		return out[i].From > out[j].From
+		return out[i].From < out[j].From
 	})
 	return out
 }

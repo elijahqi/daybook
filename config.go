@@ -28,7 +28,9 @@ type Config struct {
 	Host          string   `json:"host" help:"name this machine is shown under in reports"`
 	UILanguage    string   `json:"ui_language" help:"language of the web page and the menu bar: zh, en, or auto to follow the system"`
 	Language      string   `json:"language" help:"report language, e.g. zh, en; auto follows the language you write in"`
-	ReportTime    string   `json:"report_time" help:"HH:MM at which the daily run happens"`
+	ReportTimes   []string `json:"report_times" help:"HH:MM times at which the daily run happens, e.g. 18:30,22:30 for a first draft and a late update. A later run rewrites a report you did not edit, appends to one you did, and calls no model when nothing is new"`
+	ReportTime    string   `json:"report_time,omitempty"` // the single time of 0.1.18 and before; read, never written
+	RunOnLogin    string   `json:"run_on_login" help:"on also starts the run when you log in, if a report time passed without a completed run (the Mac was off or logged out); off waits for the next report time"`
 	CatchupDays   int      `json:"catchup_days" help:"how many past days each run re-checks for missing reports and late material"`
 	Port          int      `json:"port" help:"port of the local web page"`
 	PromptChars   int      `json:"prompt_chars" help:"each of your prompts is cut to this many characters before it is stored"`
@@ -122,7 +124,8 @@ func defaultConfig() Config {
 		Host:          host,
 		UILanguage:    "auto",
 		Language:      "auto",
-		ReportTime:    "18:30",
+		ReportTimes:   []string{"18:30"},
+		RunOnLogin:    "off",
 		CatchupDays:   7,
 		Port:          7788,
 		PromptChars:   300,
@@ -158,8 +161,20 @@ func configPath() string { return filepath.Join(homeDir(), "config.json") }
 
 func loadConfig() Config {
 	cfg := defaultConfig()
+	times := cfg.ReportTimes
+	cfg.ReportTimes = nil
 	if b, err := os.ReadFile(configPath()); err == nil {
 		_ = json.Unmarshal(b, &cfg)
+	}
+	// A config from before report_times has the one time in report_time.
+	if len(cfg.ReportTimes) == 0 && cfg.ReportTime != "" {
+		cfg.ReportTimes = []string{cfg.ReportTime}
+	}
+	cfg.ReportTime = ""
+	if clean, err := cleanTimes(cfg.ReportTimes); err == nil {
+		cfg.ReportTimes = clean
+	} else {
+		cfg.ReportTimes = times
 	}
 	for _, old := range oldChatCmds {
 		if cfg.ChatCmd == old {
@@ -252,6 +267,9 @@ func configKeys(cfg Config) []ConfigKey {
 }
 
 func configField(cfg *Config, key string) (reflect.Value, error) {
+	if key == "report_time" { // its name while there was only one
+		key = "report_times"
+	}
 	v := reflect.ValueOf(cfg).Elem()
 	t := v.Type()
 	var names []string
@@ -319,6 +337,12 @@ func setConfigValue(cfg *Config, key, value, op string) error {
 	case reflect.Slice:
 		cur, _ := f.Interface().([]string)
 		vals := splitList(value)
+		if key == "report_time" || key == "report_times" {
+			// 8:00 and 08:00 are one time, also when removing it.
+			if vals, err = cleanTimes(vals); err != nil {
+				return err
+			}
+		}
 		if key == "repos" || key == "exclude" || key == "scan_roots" {
 			for i, p := range vals {
 				vals[i] = expandPath(p)
@@ -344,6 +368,11 @@ func setConfigValue(cfg *Config, key, value, op string) error {
 				}
 			}
 			cur = kept
+		}
+		if key == "report_time" || key == "report_times" {
+			if cur, err = cleanTimes(cur); err != nil {
+				return err
+			}
 		}
 		// Empty, not missing: an empty scan_roots means the search is off,
 		// while a missing one is filled in.
@@ -382,7 +411,7 @@ func validateSetting(key, value string) error {
 		if value != "hub" && value != "collector" {
 			return usageErr("", "role is hub or collector, not %q.", value)
 		}
-	case "update_check", "shell_env":
+	case "update_check", "shell_env", "run_on_login":
 		if value != "on" && value != "off" {
 			return usageErr("", "%s is on or off, not %q.", key, value)
 		}
@@ -406,10 +435,6 @@ func validateSetting(key, value string) error {
 		if !choiceRe.MatchString(value) {
 			return usageErr("", "%s may hold letters, digits and . _ - : / @ [ ] only, not %q.", key, value)
 		}
-	case "report_time":
-		if _, _, err := parseClock(value); err != nil {
-			return usageErr("", "report_time is HH:MM, not %q.", value)
-		}
 	}
 	return nil
 }
@@ -422,6 +447,26 @@ func parseClock(s string) (int, int, error) {
 		return 0, 0, fmt.Errorf("bad clock %q", s)
 	}
 	return hh, mm, nil
+}
+
+// cleanTimes writes times as HH:MM, in order and without repeats. There has
+// to be at least one.
+func cleanTimes(times []string) ([]string, error) {
+	var out []string
+	for _, t := range times {
+		hh, mm, err := parseClock(t)
+		if err != nil {
+			return nil, usageErr("", "report_times are HH:MM, separated by commas, not %q.", t)
+		}
+		if s := fmt.Sprintf("%02d:%02d", hh, mm); !contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil, usageErr("daybook config set report_times 18:30", "report_times needs at least one HH:MM time.")
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func contains(list []string, s string) bool {

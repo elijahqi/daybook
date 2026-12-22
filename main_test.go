@@ -503,8 +503,8 @@ func TestSummaryIsWrittenFromReportsAndKept(t *testing.T) {
 	for _, pi := range listPeriods() {
 		names = append(names, pi.Name)
 	}
-	if got := strings.Join(names, " "); got != "2026 2026-Q4 2026-Q3 2026-12 2026-10 2026-07" {
-		t.Errorf("periods, year first then quarters then months: %s", got)
+	if got := strings.Join(names, " "); got != "2026 2026-Q4 2026-12 2026-10 2026-Q3 2026-07" {
+		t.Errorf("periods, each quarter followed by its months: %s", got)
 	}
 }
 
@@ -1072,5 +1072,167 @@ func TestCommitAuthors(t *testing.T) {
 	}
 	if len(got) != 3 || strings.Contains(strings.Join(subjects, "|"), "colleague") {
 		t.Fatalf("want the three of mine, not Bob's: %v", subjects)
+	}
+}
+
+func TestReportTimes(t *testing.T) {
+	cfg := sandbox(t)
+	// A config from before report_times keeps its time, and saving moves it.
+	if err := writeFile(configPath(), []byte(`{"role":"hub","report_time":"9:05"}`)); err != nil {
+		t.Fatal(err)
+	}
+	old := loadConfig()
+	if strings.Join(old.ReportTimes, ",") != "09:05" || old.RunOnLogin != "off" {
+		t.Fatalf("old config: %v, login %q", old.ReportTimes, old.RunOnLogin)
+	}
+	_ = saveConfig(old)
+	if raw, _ := os.ReadFile(configPath()); strings.Contains(string(raw), `"report_time"`) || strings.Join(loadConfig().ReportTimes, ",") != "09:05" {
+		t.Fatalf("after saving: %s", raw)
+	}
+	for _, s := range []struct{ key, value, op, want string }{
+		{"report_times", "22:30, 18:30,22:30", "set", "18:30,22:30"},
+		{"report_times", "8:00", "add", "08:00,18:30,22:30"},
+		{"report_times", "8:00", "rm", "18:30,22:30"},
+		{"report_time", "19:30", "set", "19:30"}, // the old name still works
+	} {
+		if err := configSet(&cfg, s.key, s.value, s.op); err != nil || strings.Join(cfg.ReportTimes, ",") != s.want {
+			t.Errorf("%s %s %s: %v, %v", s.op, s.key, s.value, cfg.ReportTimes, err)
+		}
+	}
+	for _, bad := range [][3]string{{"report_times", "18:30,25:00", "set"}, {"report_times", "", "set"}, {"report_times", "19:30", "rm"}, {"run_on_login", "yes", "set"}} {
+		if err := configSet(&cfg, bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("%v should be refused", bad)
+		}
+	}
+	if strings.Join(cfg.ReportTimes, ",") != "19:30" {
+		t.Errorf("a refused change was applied: %v", cfg.ReportTimes)
+	}
+}
+
+func TestScheduleHasEveryTimeAndLogin(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("launchd")
+	}
+	cfg := sandbox(t)
+	cfg.ReportTimes = []string{"18:30", "22:05"}
+	dir, real := launchDir()
+	if real {
+		t.Fatal("a test must not touch the real jobs")
+	}
+	read := func() string {
+		path := filepath.Join(dir, labelRun+".plist")
+		if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+			t.Fatalf("%s", out)
+		}
+		raw, _ := os.ReadFile(path)
+		return string(raw)
+	}
+	if err := installSchedule(cfg); err != nil {
+		t.Fatal(err)
+	}
+	p := read()
+	for _, want := range []string{"<integer>18</integer><key>Minute</key><integer>30</integer>", "<integer>22</integer><key>Minute</key><integer>5</integer>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("missing %s in\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "RunAtLoad") || strings.Contains(p, "--if-due") {
+		t.Error("login run is opt-in")
+	}
+	cfg.RunOnLogin = "on"
+	if done, err := refreshSchedule(cfg, "run_on_login"); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	if p = read(); !strings.Contains(p, "RunAtLoad") || !strings.Contains(p, "--if-due") {
+		t.Errorf("login run not registered:\n%s", p)
+	}
+}
+
+func TestLastDue(t *testing.T) {
+	at := func(s string) time.Time {
+		v, _ := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		return v
+	}
+	times := []string{"18:30", "22:30"}
+	for now, want := range map[string]string{
+		"2026-12-21 09:00": "2026-12-20 22:30",
+		"2026-12-21 18:30": "2026-12-21 18:30",
+		"2026-12-21 20:00": "2026-12-21 18:30",
+		"2026-12-21 23:00": "2026-12-21 22:30",
+		"2027-01-01 08:00": "2026-12-31 22:30",
+	} {
+		if got := lastDue(times, at(now)); !got.Equal(at(want)) {
+			t.Errorf("at %s: %s, want %s", now, got, want)
+		}
+	}
+}
+
+func TestRunIfDue(t *testing.T) {
+	cfg := sandbox(t)
+	cfg.UpdateCheck, cfg.CatchupDays = "off", 0
+	cfg.ScanRoots = []string{}
+	cfg.Disabled = []string{"lark", "cadence", "git", "claude"}
+	cfg.SummarizerCmd = "exit 1"
+	if err := saveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().Format(dateFmt)
+	if err := appendJSONL(notesPath(), Note{ID: "n1", Time: time.Now(), Text: "a note"}); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (map[string]any, error) {
+		t.Helper()
+		res, _, err := cmdRun(&Ctx{JSON: true, opts: map[string][]string{"if-due": {""}}})
+		m, _ := res.(map[string]any)
+		return m, err
+	}
+	// A failed run is not a completed one: the next login tries again.
+	if _, err := run(); err == nil || !loadState().CaughtUp.IsZero() {
+		t.Fatalf("failed run: %v, caught up %v", err, loadState().CaughtUp)
+	}
+	calls := fakeModel(t, &cfg)
+	_ = saveConfig(cfg)
+	if res, err := run(); err != nil || res["skipped"] != nil || !fileExists(reportPath(today)) {
+		t.Fatalf("a missed time should run: %v %v", res, err)
+	}
+	if res, err := run(); err != nil || res["skipped"] != true || callCount(calls) != 1 {
+		t.Fatalf("nothing is due: %v %v, %d calls", res, err, callCount(calls))
+	}
+}
+
+func TestBuildsAtOnceCallTheModelOnce(t *testing.T) {
+	cfg := sandbox(t)
+	calls := fakeModel(t, &cfg)
+	cfg.SummarizerCmd = "sleep 0.2; " + cfg.SummarizerCmd
+	date := "2026-12-19"
+	from, _, _ := dayWindow(date)
+	_ = writeRecord(Bundle{Host: "mac", Date: date, Notes: []Note{{ID: "n1", Time: from.Add(time.Hour), Text: "first"}}})
+	done := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		go func() { _, err := buildDay(cfg, date, false, false); done <- err }()
+	}
+	for i := 0; i < 3; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if callCount(calls) != 1 {
+		t.Fatalf("%d model calls for one day", callCount(calls))
+	}
+}
+
+func TestPeriodsListMonthsUnderTheirQuarter(t *testing.T) {
+	sandbox(t)
+	for _, d := range []string{"2026-12-19", "2026-10-02", "2026-09-30", "2026-05-04", "2025-12-31"} {
+		_ = writeFile(reportPath(d), []byte("# x\n"))
+	}
+	_ = writeFile(summaryPath("2026-02"), []byte("# 2026-02\n")) // no daily reports left
+	var got []string
+	for _, p := range listPeriods() {
+		got = append(got, p.Name)
+	}
+	want := "2026 2026-Q4 2026-12 2026-10 2026-Q3 2026-09 2026-Q2 2026-05 2026-Q1 2026-02 2025 2025-Q4 2025-12"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 }

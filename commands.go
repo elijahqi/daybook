@@ -23,7 +23,7 @@ func commands() []*Cmd {
 			Opts: []Opt{
 				{Name: "role", Value: "hub|collector", Summary: "Override the role chosen from the platform."},
 				{Name: "host", Value: "name", Summary: "Name this machine is shown under. Defaults to the hostname."},
-				{Name: "time", Value: "HH:MM", Summary: "When the daily run happens. Default 18:30."},
+				{Name: "time", Value: "HH:MM", Summary: "When the daily run happens; several times are separated by commas. Default 18:30."},
 				{Name: "port", Value: "n", Summary: "Port of the web page. Default 7788."},
 				{Name: "summarizer", Value: "command", Summary: "Command that reads the prompt on stdin and prints the report. Default: claude, when it is installed."},
 				{Name: "no-schedule", Summary: "Do not register anything with launchd."},
@@ -120,8 +120,11 @@ func commands() []*Cmd {
 			Path:       []string{"run"},
 			Summary:    "The scheduled job: collect the last few days and write any report that is missing or behind.",
 			Discussion: "Covers `catchup_days` back from today, so days missed while the machine was off, and material from a remote that was unreachable, are filled in.",
-			Opts:       []Opt{{Name: "no-model", Summary: "Write plain outlines without calling a model."}},
-			Run:        cmdRun,
+			Opts: []Opt{
+				{Name: "no-model", Summary: "Write plain outlines without calling a model."},
+				{Name: "if-due", Summary: "Do nothing unless a report time has passed since the last completed run. Used at login."},
+			},
+			Run: cmdRun,
 		},
 		{
 			Path:    []string{"serve"},
@@ -200,6 +203,9 @@ func commands() []*Cmd {
 				if err := saveConfig(cfg); err != nil {
 					return nil, "", err
 				}
+				if _, err := refreshSchedule(cfg, c.Arg(0)); err != nil {
+					return nil, "", err
+				}
 				f, _ := configField(&cfg, c.Arg(0))
 				return map[string]any{"ok": true, "key": c.Arg(0), "value": f.Interface()}, fmt.Sprintf("%s = %v", c.Arg(0), f.Interface()), nil
 			},
@@ -207,22 +213,22 @@ func commands() []*Cmd {
 		{
 			Path:       []string{"config", "set"},
 			Summary:    "Change one setting.",
-			Discussion: "For a list, the value is comma-separated and replaces the list; use `config add` and `config rm` to change one entry. Changing report_time or port re-registers the schedule.",
+			Discussion: "For a list, the value is comma-separated and replaces the list; use `config add` and `config rm` to change one entry. Changing report_times, run_on_login or port re-registers the schedule.",
 			Args:       []Arg{{Name: "key", Summary: "Setting name."}, {Name: "value", Summary: "New value."}},
-			Examples:   []string{"daybook config set language zh", "daybook config set report_time 19:30", "daybook config set summarizer_cmd none"},
+			Examples:   []string{"daybook config set language zh", "daybook config set report_times 18:30,22:30", "daybook config set run_on_login on", "daybook config set summarizer_cmd none"},
 			Run:        func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "set") },
 		},
 		{
 			Path:     []string{"config", "add"},
 			Summary:  "Add an entry to a list setting.",
-			Args:     []Arg{{Name: "key", Summary: "repos, exclude, scan_roots or disabled_sources."}, {Name: "value", Summary: "Entry to add."}},
+			Args:     []Arg{{Name: "key", Summary: "repos, exclude, scan_roots, report_times or disabled_sources."}, {Name: "value", Summary: "Entry to add."}},
 			Examples: []string{"daybook config add repos ~/work/infra", "daybook config add exclude ~/personal", "daybook config add disabled_sources lark"},
 			Run:      func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "add") },
 		},
 		{
 			Path:    []string{"config", "rm"},
 			Summary: "Remove an entry from a list setting.",
-			Args:    []Arg{{Name: "key", Summary: "repos, exclude, scan_roots or disabled_sources."}, {Name: "value", Summary: "Entry to remove."}},
+			Args:    []Arg{{Name: "key", Summary: "repos, exclude, scan_roots, report_times or disabled_sources."}, {Name: "value", Summary: "Entry to remove."}},
 			Run:     func(c *Ctx) (any, string, error) { return cmdConfigChange(c, "rm") },
 		},
 		{
@@ -386,7 +392,7 @@ func cmdInit(c *Ctx) (any, string, error) {
 		cfg.Host = v
 	}
 	if v := c.Str("time"); v != "" {
-		if err := configSet(&cfg, "report_time", v, "set"); err != nil {
+		if err := configSet(&cfg, "report_times", v, "set"); err != nil {
 			return nil, "", err
 		}
 	}
@@ -705,7 +711,9 @@ func requireHub(cfg Config) error {
 	return nil
 }
 
-func buildDates(cfg Config, dates []string, force, noModel, collect bool) (map[string]any, string, error) {
+// buildDates builds each day in turn. With progress, a range reports each day
+// on stderr as it finishes, and the text is a tally instead of the full list.
+func buildDates(cfg Config, dates []string, force, noModel, collect, progress bool) (map[string]any, string, error) {
 	res := map[string]any{}
 	if collect {
 		res["collected"] = syncDates(cfg, dates)
@@ -713,7 +721,9 @@ func buildDates(cfg Config, dates []string, force, noModel, collect bool) (map[s
 	var results []BuildResult
 	var b strings.Builder
 	var firstErr error
-	for _, d := range dates {
+	progress = progress && len(dates) > 1
+	tally := map[string]int{}
+	for i, d := range dates {
 		r, err := buildDay(cfg, d, force, noModel)
 		if err != nil {
 			r.Action, r.Detail = "failed", err.Error()
@@ -722,7 +732,27 @@ func buildDates(cfg Config, dates []string, force, noModel, collect bool) (map[s
 			}
 		}
 		results = append(results, r)
-		fmt.Fprintf(&b, "%s  %-9s %s\n", r.Date, r.Action, r.Detail)
+		tally[r.Action]++
+		line := fmt.Sprintf("%s  %-9s %s\n", r.Date, r.Action, r.Detail)
+		if progress {
+			fmt.Fprintf(os.Stderr, "[%d/%d] %s", i+1, len(dates), line)
+		}
+		if !progress || r.Action == "failed" {
+			b.WriteString(line)
+		}
+	}
+	if progress {
+		var parts []string
+		for _, a := range []string{"written", "rewritten", "appended", "unchanged", "empty", "failed"} {
+			if tally[a] > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", tally[a], a))
+			}
+		}
+		fmt.Fprintf(&b, "%d days: %s\n", len(dates), strings.Join(parts, ", "))
+	}
+	if n := tally["failed"]; n > 0 && len(dates) > 1 && !force {
+		res["hint"] = "run the same command again: days already written are skipped"
+		fmt.Fprintf(&b, "%d failed; run the same command again: days already written are skipped.\n", n)
 	}
 	state := loadState()
 	state.LastBuildError = ""
@@ -747,7 +777,7 @@ func cmdBuild(c *Ctx) (any, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	return buildDates(cfg, dates, c.Has("force"), c.Has("no-model"), !c.Has("no-collect"))
+	return buildDates(cfg, dates, c.Has("force"), c.Has("no-model"), !c.Has("no-collect"), !c.JSON)
 }
 
 func cmdCollect(c *Ctx) (any, string, error) {
@@ -772,12 +802,32 @@ func cmdRun(c *Ctx) (any, string, error) {
 	if err := requireHub(cfg); err != nil {
 		return nil, "", err
 	}
+	// One run at a time. A second one waits, so that it can tell whether the
+	// first already did its work.
+	release, err := lockFile("run.lock")
+	if err != nil {
+		return nil, "", err
+	}
+	defer release()
+	if c.Has("if-due") {
+		if due := lastDue(cfg.ReportTimes, time.Now()); !loadState().CaughtUp.Before(due) {
+			text := "Nothing to catch up on: the run due at " + due.Format("2006-01-02 15:04") + " is done."
+			return map[string]any{"ok": true, "skipped": true, "due": due}, text, nil
+		}
+		waitForNetwork(2 * time.Minute)
+	}
 	if cfg.UpdateCheck != "off" {
 		checkUpdate(cfg) // only looks; installing is the user's decision
 	}
 	now := time.Now()
 	from := now.AddDate(0, 0, -max(cfg.CatchupDays, 0)).Format(dateFmt)
-	return buildDates(cfg, datesBetween(from, now.Format(dateFmt)), false, c.Has("no-model"), true)
+	res, text, err := buildDates(cfg, datesBetween(from, now.Format(dateFmt)), false, c.Has("no-model"), true, !c.JSON)
+	if err == nil && res["ok"] == true {
+		state := loadState()
+		state.CaughtUp = now
+		_ = writeJSON(statePath(), state)
+	}
+	return res, text, err
 }
 
 func cmdExport(c *Ctx) (any, string, error) {
@@ -891,17 +941,15 @@ func cmdConfigChange(c *Ctx, op string) (any, string, error) {
 		return nil, "", err
 	}
 	note := ""
-	// The schedule carries the time and the server the port, so both are re-registered.
-	if (key == "report_time" || key == "port") && cfg.Role == "hub" && scheduleInstalled() {
-		only := []string{labelRun}
-		if key == "port" {
-			only = nil
-		}
-		if err := installSchedule(cfg, only...); err != nil {
-			note = " (schedule not updated: " + err.Error() + ")"
-		} else {
-			note = " (schedule updated)"
-		}
+	// The run carries the times and the server the port, so they are re-registered.
+	done, err := refreshSchedule(cfg, key)
+	if key == "port" && cfg.Role == "hub" && scheduleInstalled() {
+		done, err = true, installSchedule(cfg)
+	}
+	if err != nil {
+		note = " (schedule not updated: " + err.Error() + ")"
+	} else if done {
+		note = " (schedule updated)"
 	}
 	f, _ := configField(&cfg, key)
 	return map[string]any{"ok": true, "key": key, "value": f.Interface()}, fmt.Sprintf("%s = %v%s", key, f.Interface(), note), nil

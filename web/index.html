@@ -82,7 +82,7 @@
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .share .row { display: grid; grid-template-columns: 10em 1fr 7.5em; gap: 12px; align-items: center; padding: 5px 0; font-size: 14px; }
   .share .name { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .share .name:hover { color: var(--accent); }
+  .share a.name:hover { color: var(--accent); }
   .share .track { height: 10px; }
   .share .track i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
   .share .val, .quarters .val { color: var(--dim); font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -535,7 +535,8 @@ const EN = {
   '还没有记录。从下一次生成或修改开始记录。': 'Nothing logged yet. The log starts with the next build or edit.',
   '已恢复': 'Restored',
   '在 Finder 中显示': 'Show in Finder',
-  '不属于项目': 'Outside projects',
+  '无仓库': 'No repository',
+  '不在任何 Git 仓库里的会话，没有项目页': 'Sessions outside any git repository; there is no project page',
   '不再统计': 'Stop counting',
   '新的项目名。填一个已有的项目名，就会合并到那个项目。': 'New project name. Use an existing project\'s name to merge into it.',
   '已改名为 {0}': 'Renamed to {0}',
@@ -693,7 +694,10 @@ $('#update-banner').onclick = installUpdate;
 
 // ---- effort ----
 const fmtMin = m => m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') + 'm' : ''}`;
-const projLabel = n => n === '(no project)' ? L('不属于项目') : n;
+// Time from sessions outside any repository is filed under this name. It is
+// not a project, so it has a label but no page to link to.
+const LOOSE = '(no project)';
+const projLabel = n => n === LOOSE ? L('无仓库') : n;
 const effortName = p => p.kind === 'meetings' ? L('会议') : p.kind === 'notes' ? L('手动补充') : projLabel(p.project) + (p.host ? ' @' + p.host : '');
 const effortDetail = p => {
   const parts = [L('约 {0}', fmtMin(p.minutes))];
@@ -899,10 +903,6 @@ async function openAnalysis(period) {
   if (!state.analysisDays) {
     $('#view').innerHTML = `<div class="empty"><p>${L('正在统计…')}</p></div>`;
     state.analysisDays = (await api('GET', '/api/analysis')).days;
-    // Time outside any repository is keyed '(no project)'; show it translated.
-    for (const d of state.analysisDays) for (const k of ['projects', 'prompts', 'commits']) {
-      if (d[k] && '(no project)' in d[k]) { d[k][projLabel('(no project)')] = d[k]['(no project)']; delete d[k]['(no project)']; }
-    }
   }
   renderAnalysis(period || 'q:' + analysisPeriods(state.analysisDays).thisQ);
 }
@@ -964,14 +964,14 @@ function renderAnalysis(period) {
     <div class="tiles">
       <div class="tile"><span>${L('{0}投入在项目上', label)}</span><b>${hrs(total)}</b></div>
       <div class="tile"><span>${L('有活动的天数')}</span><b>${days.length}</b></div>
-      <div class="tile"><span>${L('重心')}</span><b><i class="sw" style="background:${colour(order[0])}"></i>${esc(order[0])}</b><small>${Math.round(100 * sum[order[0]] / total)}%</small></div>
+      <div class="tile"><span>${L('重心')}</span><b><i class="sw" style="background:${colour(order[0])}"></i>${esc(projLabel(order[0]))}</b><small>${Math.round(100 * sum[order[0]] / total)}%</small></div>
       ${meetings + notes ? `<div class="tile"><span>${L('项目之外')}</span><b>${hrs(meetings + notes)}</b><small>${L('会议 {0} · 补充 {1}', hrs(meetings), hrs(notes))}</small></div>` : ''}
     </div>
-    <div class="legend">${shown.map(g => `<span><i class="sw" style="background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>${esc(g)}</span>`).join('')}</div>
+    <div class="legend">${shown.map(g => `<span><i class="sw" style="background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>${esc(projLabel(g))}</span>`).join('')}</div>
 
     <h2 class="sec">${L('精力分配')}</h2>
-    <div class="share">${order.map(p => `<div class="row" data-tip="${esc(`<b>${esc(p)}</b><br>${hrs(sum[p])} · ${Math.round(100 * sum[p] / total)}%<br>${L('{0} 天', active[p])} · ${L('{0} 次对话', prompts[p] || 0)} · ${L('{0} 次提交', commits[p] || 0)}`)}">
-      <a class="name" href="/project/${encodeURIComponent(p)}" data-plink="${esc(p)}">${esc(p)}</a>
+    <div class="share">${order.map(p => `<div class="row" data-tip="${esc(`<b>${esc(projLabel(p))}</b><br>${hrs(sum[p])} · ${Math.round(100 * sum[p] / total)}%<br>${L('{0} 天', active[p])} · ${L('{0} 次对话', prompts[p] || 0)} · ${L('{0} 次提交', commits[p] || 0)}${p === LOOSE ? '<br>' + L('不在任何 Git 仓库里的会话，没有项目页') : ''}`)}">
+      ${p === LOOSE ? `<span class="name">${esc(projLabel(p))}</span>` : `<a class="name" href="/project/${encodeURIComponent(p)}" data-plink="${esc(p)}">${esc(p)}</a>`}
       <span class="track"><i style="width:${(100 * sum[p] / sum[order[0]]).toFixed(1)}%;background:${colour(p)}"></i></span>
       <span class="val">${hrs(sum[p])} · ${Math.round(100 * sum[p] / total)}%</span></div>`).join('')}</div>
 
@@ -984,13 +984,13 @@ function renderAnalysis(period) {
       const parts = byQ[q], qt = Object.values(parts).reduce((a, b) => a + b, 0);
       const ord = Object.keys(parts).sort((a, b) => parts[b] - parts[a]);
       return `<div class="qrow ${period === 'q:' + q ? 'on' : ''}" data-period="q:${q}"><span class="qn">${q.replace('-', ' ')}</span>
-        <span class="stack">${ord.map(g => `<i data-tip="${esc(`<b>${esc(g)}</b> · ${q.replace('-', ' ')}<br>${hrs(parts[g])} · ${Math.round(100 * parts[g] / qt)}%`)}" style="flex:${parts[g]};background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>`).join('')}</span>
-        <span class="val">${esc(ord[0])} ${Math.round(100 * parts[ord[0]] / qt)}%</span></div>`;
+        <span class="stack">${ord.map(g => `<i data-tip="${esc(`<b>${esc(projLabel(g))}</b> · ${q.replace('-', ' ')}<br>${hrs(parts[g])} · ${Math.round(100 * parts[g] / qt)}%`)}" style="flex:${parts[g]};background:${slotOf(g) ? colour(g) : 'var(--s-other)'}"></i>`).join('')}</span>
+        <span class="val">${esc(projLabel(ord[0]))} ${Math.round(100 * parts[ord[0]] / qt)}%</span></div>`;
     }).join('')}</div>` : ''}
 
     ${total ? `<details class="tbl"><summary>${L('查看表格')}</summary><table>
       <tr><th>${L('项目名')}</th><th>${L('时间')}</th><th>${L('占比')}</th><th>${L('天数')}</th><th>${L('对话')}</th><th>${L('提交')}</th></tr>
-      ${order.map(p => `<tr><td>${esc(p)}</td><td>${hrs(sum[p])}</td><td>${Math.round(100 * sum[p] / total)}%</td><td>${active[p]}</td><td>${prompts[p] || 0}</td><td>${commits[p] || 0}</td></tr>`).join('')}
+      ${order.map(p => `<tr><td>${esc(projLabel(p))}</td><td>${hrs(sum[p])}</td><td>${Math.round(100 * sum[p] / total)}%</td><td>${active[p]}</td><td>${prompts[p] || 0}</td><td>${commits[p] || 0}</td></tr>`).join('')}
     </table></details>` : ''}`;
 
   if (total) drawTrend($('#trend'), buckets, seriesNames, series, g => slotOf(g) ? colour(g) : 'var(--s-other)', weekly);
@@ -1023,7 +1023,7 @@ function drawTrend(el, buckets, names, series, colourOf, weekly) {
     const vals = names.map(n => [n, series[n][buckets[i]] || 0]).sort((a, b) => b[1] - a[1]);
     dots.innerHTML = vals.map(([n, m]) => `<circle cx="${x(i)}" cy="${y(m)}" r="4" style="fill:${colourOf(n)}" class="dot"/>`).join('');
     tip(`<b>${weekly ? L('{0} 这一周', buckets[i].slice(5).replace('-', '/')) : lbl(buckets[i])}</b>` +
-      vals.map(([n, m]) => `<div class="tt"><i class="sw" style="background:${colourOf(n)}"></i>${esc(n)}<span>${hrs(m)}</span></div>`).join(''), e.clientX, e.clientY);
+      vals.map(([n, m]) => `<div class="tt"><i class="sw" style="background:${colourOf(n)}"></i>${esc(projLabel(n))}<span>${hrs(m)}</span></div>`).join(''), e.clientX, e.clientY);
   });
   hit.addEventListener('mouseleave', () => { xh.setAttribute('visibility', 'hidden'); dots.innerHTML = ''; tip(''); });
 }

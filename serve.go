@@ -514,8 +514,9 @@ func newServer(port int) http.Handler {
 		}
 		// The port is not re-registered from here: doing so would restart the
 		// server in the middle of answering. The time is safe to update.
-		if body.Key == "report_time" && scheduleInstalled() {
-			_ = installSchedule(cfg, labelRun)
+		if _, err := refreshSchedule(cfg, body.Key); err != nil {
+			sendErr(w, err)
+			return
 		}
 		sendJSON(w, 200, map[string]any{"ok": true, "settings": configKeys(cfg)})
 	})

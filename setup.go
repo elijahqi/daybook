@@ -132,6 +132,74 @@ func selfPath() string {
 	return exe
 }
 
+// runTrigger is the daily run's command line and when launchd starts it.
+//
+// RunAtLoad fires at login, but also whenever the job is registered again (a
+// changed setting, an update). --if-due tells these apart from a missed time.
+func runTrigger(cfg Config) (args []string, when string, err error) {
+	times, err := cleanTimes(cfg.ReportTimes)
+	if err != nil {
+		return nil, "", err
+	}
+	var b strings.Builder
+	b.WriteString("  <key>StartCalendarInterval</key>\n  <array>\n")
+	for _, t := range times {
+		hh, mm, _ := parseClock(t)
+		fmt.Fprintf(&b, "    <dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>\n", hh, mm)
+	}
+	b.WriteString("  </array>\n")
+	args = []string{"run", "--json"}
+	if cfg.RunOnLogin == "on" {
+		args = append(args, "--if-due")
+		b.WriteString("  <key>RunAtLoad</key><true/>\n")
+	}
+	return args, b.String(), nil
+}
+
+// lastDue is the most recent report time at or before now.
+func lastDue(times []string, now time.Time) time.Time {
+	var last time.Time
+	for _, t := range times {
+		hh, mm, err := parseClock(t)
+		if err != nil {
+			continue
+		}
+		at := time.Date(now.Year(), now.Month(), now.Day(), hh, mm, 0, 0, now.Location())
+		if at.After(now) {
+			at = time.Date(now.Year(), now.Month(), now.Day()-1, hh, mm, 0, 0, now.Location())
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// refreshSchedule registers the daily run again after a setting it is made
+// from changed, and reports whether it did.
+func refreshSchedule(cfg Config, key string) (bool, error) {
+	if key != "report_time" && key != "report_times" && key != "run_on_login" {
+		return false, nil
+	}
+	if cfg.Role != "hub" || !scheduleInstalled() {
+		return false, nil
+	}
+	return true, installSchedule(cfg, labelRun)
+}
+
+// waitForNetwork gives Wi-Fi time to come up: at login the run can start
+// before it, and would find neither the remotes nor the model.
+func waitForNetwork(limit time.Duration) {
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(2 * time.Second) {
+		addrs, _ := net.InterfaceAddrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.IsGlobalUnicast() {
+				return
+			}
+		}
+	}
+}
+
 // installSchedule registers the given jobs with launchd; with no labels, both
 // the daily run and the web page. A caller inside the server must name only
 // the run, or it would restart itself in the middle of a request.
@@ -140,14 +208,13 @@ func installSchedule(cfg Config, only ...string) error {
 		return fail("on Linux a hub is not scheduled automatically; run `daybook run` from cron", "scheduling is only set up on macOS.")
 	}
 	dir, real := launchDir()
-	hh, mm, err := parseClock(cfg.ReportTime)
+	runArgs, runWhen, err := runTrigger(cfg)
 	if err != nil {
 		return err
 	}
 	_ = os.MkdirAll(filepath.Join(homeDir(), "logs"), 0o755)
 	jobs := map[string]string{
-		labelRun: plist(labelRun, []string{selfPath(), "run", "--json"}, fmt.Sprintf(
-			"  <key>StartCalendarInterval</key>\n  <dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>\n", hh, mm)),
+		labelRun: plist(labelRun, append([]string{selfPath()}, runArgs...), runWhen),
 		labelServe: plist(labelServe, []string{selfPath(), "serve"},
 			// AbandonProcessGroup lets the updater, which the server starts,
 			// outlive the server it is about to replace.
@@ -345,7 +412,11 @@ func doctor(cfg Config, checkRemotes bool) []Check {
 
 	if runtime.GOOS == "darwin" {
 		if scheduleInstalled() {
-			add("schedule", "ok", "runs every day at "+cfg.ReportTime, "")
+			detail := "runs every day at " + strings.Join(cfg.ReportTimes, ", ")
+			if cfg.RunOnLogin == "on" {
+				detail += ", and at login when a time was missed"
+			}
+			add("schedule", "ok", detail, "")
 		} else {
 			add("schedule", "problem", "the daily run is not scheduled", "daybook init")
 		}

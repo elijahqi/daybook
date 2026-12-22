@@ -200,6 +200,9 @@ func proposalRoutes(mux *http.ServeMux) {
 			if err == nil {
 				err = saveConfig(cfg)
 			}
+			if err == nil {
+				_, err = refreshSchedule(cfg, p.Key)
+			}
 			p.Status = "applied"
 			if err != nil {
 				p.Status, p.Output = "failed", err.Error()
